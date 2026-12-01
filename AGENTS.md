@@ -57,8 +57,10 @@ Authentication and authorization are **defense-in-depth and fail-closed**. Never
    write: `consume_ai_usage()` is atomic for a reason. Adding records to search (embeddings) uses
    `reserveIndexing(userId)` instead. Only the admin backfill is not counted.
 8. **Sessions must stay revocable, and links must not trust the request.**
-   - When control of an account changes (password reset, email confirmed), call `revokeSessions()`
-     in the same transaction.
+   - When control of an account changes (password reset or change, email confirmed or changed),
+     call `revokeSessions()` in the same transaction. Use src/lib/auth/account-access.ts for
+     password and email changes.
+   - At sign-in, the token's version must come from the same read as the password or OAuth link.
    - Don't turn on linking OAuth accounts to a signed-in user (see `getUser` in src/auth.ts).
    - Build every emailed or shared link with `getAppOrigin()`, never from request headers.
 

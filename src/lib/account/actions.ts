@@ -19,6 +19,7 @@ import { users, membership } from '@/db/schema';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { uploadImageDataUrl, resolveStoredUrl } from '@/lib/storage/s3';
 import { signOut } from '@/auth';
+import { replacePassword } from '@/lib/auth/account-access';
 import { serverLog, maskEmail } from '@/lib/log';
 
 export type SimpleResult = { ok: true } | { ok: false; error: string };
@@ -127,7 +128,13 @@ export async function updateAccountProfile(formData: FormData): Promise<UpdatePr
   }
 }
 
-/** Change the password for a credentials account: verify the current one, then set the new hash. */
+/**
+ * Change the password for a credentials account: verify the current one, then set the new hash.
+ * This signs out every session, including this one, so the client then opens the sign-in page.
+ *
+ * Don't sign this device back in here. After the action, Next re-renders the page with the OLD
+ * session cookie. That redirects to /sign-in?session=expired, which deletes the new cookie.
+ */
 export async function changePassword(formData: FormData): Promise<SimpleResult> {
   const user = await requireSession();
   serverLog('account', 'changePassword', 'start', { actor: user.id });
@@ -139,7 +146,11 @@ export async function changePassword(formData: FormData): Promise<SimpleResult> 
   if (next.data !== confirm) return { ok: false, error: "New passwords don't match." };
 
   try {
-    const [row] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, user.id)).limit(1);
+    const [row] = await db
+      .select({ passwordHash: users.passwordHash })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
     if (!row?.passwordHash) {
       return { ok: false, error: 'Your account signs in with a provider, so there is no password to change.' };
     }
@@ -147,7 +158,12 @@ export async function changePassword(formData: FormData): Promise<SimpleResult> 
       serverLog('account', 'changePassword', 'failure', { actor: user.id, reason: 'bad_current' });
       return { ok: false, error: 'Your current password is incorrect.' };
     }
-    await db.update(users).set({ passwordHash: await hashPassword(next.data) }).where(eq(users.id, user.id));
+    const verifiedHash = row.passwordHash;
+    const newHash = await hashPassword(next.data);
+    if (!(await db.transaction((tx) => replacePassword(tx, user.id, verifiedHash, newHash)))) {
+      serverLog('account', 'changePassword', 'failure', { actor: user.id, reason: 'changed_meanwhile' });
+      return { ok: false, error: 'Your password was changed somewhere else. Please sign in again.' };
+    }
     serverLog('account', 'changePassword', 'success', { actor: user.id });
     return { ok: true };
   } catch (err) {

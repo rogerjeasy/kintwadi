@@ -30,12 +30,13 @@ import {
   auditLog,
   careCircle,
   membership,
-  passwordResetTokens,
   roleEnum,
   users,
   type auditActionEnum,
 } from '@/db/schema';
 import { isDemoAccountEmail } from '@/lib/ai/identity';
+import { resetAccessForNewEmail } from '@/lib/auth/account-access';
+import { isDeliverableEmail } from '@/lib/email-address';
 import { deleteCirclePrefix } from '@/lib/storage/s3';
 import { serverLog, maskEmail } from '@/lib/log';
 import { dbRoleLabel } from '@/lib/circle/roles';
@@ -149,6 +150,13 @@ export async function adminUpdateUser(formData: FormData): Promise<AdminActionRe
       return { ok: false, error: STAFF_LOCKED };
     }
 
+    // The new owner gets in with an emailed reset link, so the new address must be able to get mail.
+    const emailChanged = target.email.toLowerCase() !== email;
+    if (emailChanged && !isDeliverableEmail(email)) {
+      serverLog('admin', 'updateUser', 'failure', { actor: admin.id, reason: 'undeliverable_email' });
+      return { ok: false, error: 'Use an email address that can receive mail.' };
+    }
+
     // One identity per email (case-insensitive), mirroring the sign-up constraint.
     const [taken] = await db
       .select({ id: users.id })
@@ -158,13 +166,8 @@ export async function adminUpdateUser(formData: FormData): Promise<AdminActionRe
     if (taken) return { ok: false, error: 'That email address is already in use.' };
 
     await db.transaction(async (tx) => {
-      // A new address hasn't been confirmed, and reset links sent to the old one must stop working.
-      const emailChanged = target.email.toLowerCase() !== email;
-      await tx
-        .update(users)
-        .set({ name, email, ...(emailChanged ? { emailVerified: null } : {}) })
-        .where(eq(users.id, userId));
-      if (emailChanged) await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+      await tx.update(users).set({ name, email }).where(eq(users.id, userId));
+      if (emailChanged) await resetAccessForNewEmail(tx, userId);
       const circles = await tx
         .select({ circleId: membership.circleId })
         .from(membership)
@@ -175,7 +178,9 @@ export async function adminUpdateUser(formData: FormData): Promise<AdminActionRe
           action: 'update',
           entityType: 'user',
           entityId: userId,
-          summary: 'Platform admin updated a member’s account info (name/email)',
+          summary: emailChanged
+            ? 'Platform admin changed a member’s email and reset their sign-in access'
+            : 'Platform admin updated a member’s account info (name/email)',
         });
       }
     });

@@ -462,6 +462,10 @@ function ManageUserDialog({ user, onClose }: { user: PlatformUser | null; onClos
                       />
                     </div>
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    Changing the email signs this user out everywhere and removes their password and Google/Apple
+                    sign-in. They’ll need to use “Forgot password” with the new address.
+                  </p>
                   <Button type="submit" size="sm" disabled={pending}>
                     {pending && pendingKey === "save" ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden />

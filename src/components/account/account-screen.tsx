@@ -156,6 +156,9 @@ export function AccountScreen() {
       }
       form.reset();
       toast.success(t("passwordUpdated"));
+      // Every session has ended, including this one. Leave time to read the message. This URL also
+      // clears the old cookie.
+      setTimeout(() => window.location.assign("/sign-in?session=expired"), 2500);
     });
   };
 
