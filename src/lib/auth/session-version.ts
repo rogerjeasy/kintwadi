@@ -12,22 +12,26 @@ import { accounts, users } from '@/db/schema';
 import type { Tx } from '@/db/rls';
 
 type Token = { sub?: string; sv?: unknown };
+/** The account record Auth.js passes along at sign-in. */
+type SignedInUser = { id?: string; sessionVersion?: unknown };
 
 /**
- * Auth.js `jwt` callback logic. Returns the token, or null to end the session. Pass
- * `signedInUserId` only at sign-in. Errors from `read` propagate: Auth.js then treats the request
- * as signed out.
+ * Auth.js `jwt` callback logic. Returns the token, or null to end the session. Pass `signedIn`
+ * only at sign-in. Errors from `read` propagate: Auth.js then treats the request as signed out.
+ *
+ * At sign-in, the token gets the version read together WITH the password or OAuth link, never a
+ * newer one. Otherwise, a sign-in that started before a password reset could outlive it.
  */
 export async function applySessionVersion<T extends Token>(
   token: T,
-  signedInUserId: string | undefined,
+  signedIn: SignedInUser | undefined,
   read: (userId: string) => Promise<number | null>,
 ): Promise<T | null> {
-  const userId = signedInUserId ?? token.sub;
+  const userId = signedIn ? signedIn.id : token.sub;
   if (!userId) return null;
   const current = await read(userId);
   if (current === null) return null;
-  if (signedInUserId) return { ...token, sv: current };
+  if (signedIn) return signedIn.sessionVersion === current ? { ...token, sv: current } : null;
   return token.sv === current ? token : null;
 }
 

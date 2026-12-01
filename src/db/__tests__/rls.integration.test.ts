@@ -33,6 +33,7 @@ import {
   reserveNightlyCall,
   reserveVerificationEmail,
 } from '@/lib/ai/reserve';
+import { replacePassword, resetAccessForNewEmail } from '@/lib/auth/account-access';
 import { revokeSessions } from '@/lib/auth/session-version';
 import {
   confirmEmailFromOAuth,
@@ -578,6 +579,49 @@ describe.skipIf(!RUN)('Aurora RLS — DB-enforced tenant isolation', () => {
       const before = await sessionVersion(u.id);
       expect(await consumeEmailToken(identityDb(), u.id, 'not-a-real-token')).toBe(false);
       expect(await sessionVersion(u.id)).toBe(before);
+    });
+
+    const addResetToken = (id: string) =>
+      admin`insert into password_reset_token (id, user_id, token_hash, expires_at) values (${randomUUID()}, ${id}, 'h', now() + interval '1 hour')`;
+    const resetTokens = async (id: string) =>
+      (await admin`select 1 from password_reset_token where user_id = ${id}`).length;
+    const passwordOf = async (id: string) =>
+      (await admin`select password_hash from "user" where id = ${id}`)[0].password_hash as string | null;
+
+    it('changing a password signs out every session and cancels reset links, but keeps Google/Apple', async () => {
+      const u = await newUser(`cp-${randomUUID()}@example.org`);
+      await admin`update "user" set password_hash = 'old' where id = ${u.id}`;
+      await addOAuth(u.id);
+      await addResetToken(u.id);
+      const before = await sessionVersion(u.id);
+      expect(await replacePassword(identityDb(), u.id, 'old', 'new')).toBe(true);
+      expect(await passwordOf(u.id)).toBe('new');
+      expect(await sessionVersion(u.id)).toBe(before + 1);
+      expect(await resetTokens(u.id)).toBe(0);
+      expect(await oauthCount(u.id)).toBe(1);
+    });
+
+    it('a password change cannot overwrite a reset that finished first', async () => {
+      const u = await newUser(`cr-${randomUUID()}@example.org`);
+      await admin`update "user" set password_hash = 'from-reset' where id = ${u.id}`;
+      const before = await sessionVersion(u.id);
+      expect(await replacePassword(identityDb(), u.id, 'old', 'attacker')).toBe(false);
+      expect(await passwordOf(u.id)).toBe('from-reset');
+      expect(await sessionVersion(u.id)).toBe(before);
+    });
+
+    it('moving an account to a new email removes all of the previous access', async () => {
+      const u = await newUser(`mv-${randomUUID()}@example.org`);
+      await admin`update "user" set password_hash = 'old', email_verified = now() where id = ${u.id}`;
+      await addOAuth(u.id);
+      await addResetToken(u.id);
+      const before = await sessionVersion(u.id);
+      await resetAccessForNewEmail(identityDb(), u.id);
+      expect(await passwordOf(u.id)).toBeNull();
+      expect(await isVerified(u.id)).toBe(false);
+      expect(await sessionVersion(u.id)).toBe(before + 1);
+      expect(await resetTokens(u.id)).toBe(0);
+      expect(await oauthCount(u.id)).toBe(0);
     });
 
     it('revokes only the given account', async () => {

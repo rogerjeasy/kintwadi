@@ -105,7 +105,14 @@ providers.push(
           return null;
         }
 
-        return { id: user.id, email: user.email, name: user.name, image: user.image };
+        // `sessionVersion` must come from the same row as the password hash checked above.
+        return {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          image: user.image,
+          sessionVersion: user.sessionVersion,
+        };
       } catch (err) {
         // Returning null (not throwing) keeps Auth.js from logging a CallbackRouteError whose
         // cause contains the SQL + the submitted email/password. Log only a safe error code so
@@ -154,9 +161,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
   },
   callbacks: {
-    // `user` is only set at sign-in. Returning null ends the session.
+    // `user` is only set at sign-in. It comes from authorize() above or, for Google/Apple, from the
+    // adapter, which reads the whole account row together with the link. Sign-in always reads the
+    // version again, never from the per-render cache. Returning null ends the session.
     jwt({ token, user }) {
-      return applySessionVersion(token, user?.id, currentSessionVersion);
+      return user
+        ? applySessionVersion(token, user, (id) => readSessionVersion(db, id))
+        : applySessionVersion(token, undefined, currentSessionVersion);
     },
     session({ session, token }) {
       if (token.sub) {
