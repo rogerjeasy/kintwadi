@@ -3316,5 +3316,44 @@
         "body": "Si crees que la información de salud puede haberse manejado de forma indebida, contacta con <a>privacy@kintwadi.app</a> y lo investigaremos."
       }
     }
+  },
+  "aiLimit": {
+    "account_limit": {
+      "title": "Has alcanzado el límite de IA de hoy",
+      "body": "Cada cuenta tiene {limit} solicitudes de IA al día, compartidas entre preguntas, resúmenes y traducciones. Se restablecen: {time}."
+    },
+    "demo_limit": {
+      "title": "Has alcanzado el límite de la demo de hoy",
+      "body": "La demo permite {limit} solicitudes de IA al día por red. Se restablecen: {time}. El resto de la demo sigue funcionando."
+    },
+    "app_limit": {
+      "title": "Kintwadi ha alcanzado el límite de IA de hoy",
+      "body": "Hoy se han usado todas las solicitudes de IA disponibles en la aplicación. Se restablecen: {time}. Todo lo demás sigue funcionando."
+    },
+    "verify_email": {
+      "title": "Confirma tu correo para usar la IA",
+      "body": "Antes de usar las funciones de IA, confirma tu correo electrónico. Te enviaremos un enlace."
+    },
+    "contactUnlock": "Para ampliar tu uso y eliminar el límite, contacta con <email></email>.",
+    "contactQuestion": "¿Tienes preguntas? Contacta con <email></email>.",
+    "emailCta": "Solicitar desbloqueo",
+    "mailSubject": "Desbloquear mi uso de IA en Kintwadi",
+    "close": "Cerrar",
+    "sendLink": "Enviar enlace de confirmación",
+    "sent": "Enlace enviado. Revisa tu bandeja de entrada y el spam, y ábrelo en este navegador.",
+    "tooMany": "Has pedido demasiados enlaces hoy. Inténtalo mañana o contacta con {email}.",
+    "failed": "No pudimos enviar el enlace. Inténtalo de nuevo o contacta con {email}.",
+    "verify": {
+      "title": "Confirma tu correo",
+      "requestBody": "Necesitamos confirmar que este correo es tuyo. Inicia sesión y solicita un enlace.",
+      "confirmBody": "Pulsa el botón para confirmar tu correo electrónico.",
+      "confirm": "Confirmar correo",
+      "done": "Tu correo está confirmado.",
+      "invalid": "Este enlace no es válido, ha caducado o es de otra cuenta. Puedes solicitar uno nuevo.",
+      "signIn": "Inicia sesión en la cuenta que quieres confirmar e inténtalo de nuevo.",
+      "signInCta": "Iniciar sesión",
+      "failed": "Algo salió mal. Inténtalo de nuevo.",
+      "continue": "Continuar"
+    }
   }
 }

@@ -12,13 +12,19 @@ resource "aws_iam_access_key" "app" {
 
 data "aws_caller_identity" "current" {}
 
+locals {
+  bedrock_profile_arn = "arn:aws:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.bedrock_model_id}"
+  # "us.anthropic.claude-…" -> "anthropic.claude-…"
+  bedrock_foundation_model = replace(var.bedrock_model_id, "/^[a-z]+\\./", "")
+}
+
 resource "aws_iam_user_policy" "app" {
   name = "${var.project}-app-policy"
   user = aws_iam_user.app.name
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "S3Objects"
         Effect   = "Allow"
@@ -32,12 +38,33 @@ resource "aws_iam_user_policy" "app" {
         Resource = aws_s3_bucket.uploads.arn
       },
       {
-        # Bedrock for the Daily Digest + Ask CareCircle (Claude). "*" keeps it simple;
-        # you can scope Resource to specific Claude model ARNs later.
-        Sid      = "BedrockInvoke"
+        # Only the Claude inference profile the app uses. Leaked keys can't call other models,
+        # but they CAN still call this one without the app's limits; see budget.tf.
+        Sid      = "BedrockClaudeProfile"
         Effect   = "Allow"
-        Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-        Resource = "*"
+        Action   = ["bedrock:InvokeModel"]
+        Resource = local.bedrock_profile_arn
+      },
+      {
+        # The profile sends requests to the model in several regions. The condition blocks
+        # calling the model directly.
+        Sid    = "BedrockClaudeViaProfile"
+        Effect = "Allow"
+        Action = ["bedrock:InvokeModel"]
+        Resource = [
+          for r in var.bedrock_profile_regions :
+          "arn:aws:bedrock:${r}::foundation-model/${local.bedrock_foundation_model}"
+        ]
+        Condition = {
+          StringEquals = { "bedrock:InferenceProfileArn" = local.bedrock_profile_arn }
+        }
+      },
+      {
+        # Embeddings for Ask.
+        Sid      = "BedrockEmbeddings"
+        Effect   = "Allow"
+        Action   = ["bedrock:InvokeModel"]
+        Resource = "arn:aws:bedrock:${var.region}::foundation-model/${var.bedrock_embed_model_id}"
       },
       {
         # Allow publishing escalation notifications to the SNS topic.
@@ -61,6 +88,13 @@ resource "aws_iam_user_policy" "app" {
         Action   = ["sns:GetTopicAttributes"]
         Resource = aws_sns_topic.escalations.arn
       }
-    ]
+      ], var.ses_identity == "" ? [] : [
+      {
+        Sid      = "SESSend"
+        Effect   = "Allow"
+        Action   = ["ses:SendEmail"]
+        Resource = "arn:aws:ses:${var.region}:${data.aws_caller_identity.current.account_id}:identity/${var.ses_identity}"
+      }
+    ])
   })
 }

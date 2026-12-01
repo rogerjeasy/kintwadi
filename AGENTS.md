@@ -49,12 +49,22 @@ Authentication and authorization are **defense-in-depth and fail-closed**. Never
      `serverLog` it. Best-effort side-effects (email/SNS) log their own success/failure and never
      throw into the action that triggered them.
 
+7. **Every Bedrock call must be counted before it is made.** User-triggered calls go through
+   `reserveAiCall(userId, feature)` (src/lib/ai/quota.ts) inside the action's try block, before the
+   first Bedrock call. Return its `block` so the UI can show `AiLimitDialog`. Background jobs
+   without a user call `reserveNightlyCall(db)` before each model call. If the check throws, refuse
+   the request. Never check limits only in the client, in memory, or with a separate read and
+   write: `consume_ai_usage()` is atomic for a reason. The one exception is search indexing
+   (embeddings) when a document or timeline post is saved, or in the admin backfill.
+
 If a change would bypass any of the above, stop and flag it instead of shipping it.
 
 ### Platform super-admin (cross-tenant)
 The `/admin` console is for Kintwadi staff who see ACROSS all circles — this deliberately
 crosses the per-circle RLS boundary, so treat it as high-risk. Access is an email allowlist
-(`PLATFORM_ADMIN_EMAILS`), NOT a circle role. Gate every admin route/page/action with
+(`PLATFORM_ADMIN_EMAILS`), NOT a circle role. An allowlisted email is not enough: the account must
+also have a confirmed email (`isVerifiedPlatformAdmin()`), because sign-up doesn't prove ownership.
+Never use `isPlatformAdminEmail()` alone for access, and never publish or seed an admin login. Gate every admin route/page/action with
 `requirePlatformAdmin()` (src/db/dal.ts), which layers on top of `requireSession()`. Admin pages
 live under `src/app/(app)/admin/` so both guards run. When wiring real cross-tenant reads later,
 do it through a privileged, AUDITED path (record the admin access) — never expose tenant data

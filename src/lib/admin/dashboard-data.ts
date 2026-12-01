@@ -90,6 +90,8 @@ export type PlatformUser = {
   email: string;
   kind: PlatformUserKind;
   emailVerified: boolean;
+  aiUnlocked: boolean; // freed from the per-account daily AI limit
+  isDemo: boolean; // shared persona or guest — its AI limit can't be lifted
   hasPassword: boolean;
   oauthProviders: string[];
   lastSignIn: string | null; // human, pre-formatted to avoid hydration drift

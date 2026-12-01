@@ -28,6 +28,8 @@ import { ByTheNumbers } from "./by-the-numbers";
 import { SourceChips } from "./source-chips";
 import { useReducedMotion } from "./use-reduced-motion";
 import { DIGEST_SETTINGS } from "./data";
+import { AiLimitDialog } from "@/components/ai/ai-limit-dialog";
+import type { AiBlock } from "@/lib/ai/types";
 import { loadDigest, generateDigest, rateDigest, translateDigest } from "@/lib/digest/actions";
 import { languageFor, ENGLISH_CODE } from "@/lib/digest/languages";
 import type { DigestNarrativeTranslation } from "@/lib/digest/translate";
@@ -68,6 +70,9 @@ export function DigestScreen({
     [today]: { digest: initialDigest, feedback: initialFeedback },
   });
   const [generating, setGenerating] = React.useState(false);
+  const [aiBlock, setAiBlock] = React.useState<AiBlock | null>(null);
+  // Translations start on their own, so explain a refusal once, not on every day viewed.
+  const translationBlockShown = React.useRef(false);
   const [speaking, setSpeaking] = React.useState(false);
 
   // ---- Diaspora translation: when the viewer reads in another language, fetch (cached on the
@@ -150,6 +155,10 @@ export function DigestScreen({
     void translateDigest(digestId, viewerLanguage).then((res) => {
       if (cancelled) return;
       setTranslationsById((prev) => ({ ...prev, [digestId]: res.ok ? res.translation : null }));
+      if (!res.ok && res.block && !translationBlockShown.current) {
+        translationBlockShown.current = true;
+        setAiBlock(res.block);
+      }
     });
     return () => {
       cancelled = true;
@@ -171,6 +180,8 @@ export function DigestScreen({
       if (res.ok) {
         setByDate((prev) => ({ ...prev, [dateStr]: { digest: res.digest, feedback: null } }));
         toast.success(t("ready"));
+      } else if (res.block) {
+        setAiBlock(res.block);
       } else {
         toast.error(res.error);
       }
@@ -214,6 +225,8 @@ export function DigestScreen({
 
   return (
     <div className="space-y-6">
+      <AiLimitDialog block={aiBlock} onClose={() => setAiBlock(null)} />
+
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">

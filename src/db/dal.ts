@@ -7,6 +7,7 @@ import 'server-only';
 import { redirect } from 'next/navigation';
 import { auth } from '@/auth';
 import { isPlatformAdminEmail } from '@/lib/admin/access';
+import { isVerifiedPlatformAdmin } from '@/lib/admin/verified-admin';
 import { withUserContext, type Tx } from './rls';
 
 /** The authenticated user's id, or null. */
@@ -30,8 +31,9 @@ export async function requireSession() {
 
 /**
  * Gate for the platform super-admin console. Requires a valid session AND an allowlisted
- * platform-admin email; non-admins are bounced to their own dashboard. Layered on top of
- * `requireSession()` (defense-in-depth) — never the only check.
+ * platform-admin email AND proof that the account owns that email (sign-up alone doesn't prove
+ * it). Non-admins are bounced to their own dashboard; allowlisted accounts that haven't confirmed
+ * their email are sent to do so. Layered on top of `requireSession()` — never the only check.
  */
 export async function requirePlatformAdmin() {
   const session = await auth();
@@ -40,6 +42,9 @@ export async function requirePlatformAdmin() {
   }
   if (!isPlatformAdminEmail(session.user.email)) {
     redirect('/dashboard');
+  }
+  if (!(await isVerifiedPlatformAdmin(session.user.id))) {
+    redirect('/verify-email');
   }
   return session.user;
 }

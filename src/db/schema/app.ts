@@ -18,6 +18,7 @@ import {
   integer,
   doublePrecision,
   index,
+  primaryKey,
   unique,
   uniqueIndex,
   check,
@@ -1114,6 +1115,38 @@ export const statusAlertRecipient = pgTable(
   // One row per address regardless of casing — same rule as the user table.
   (t) => [uniqueIndex('status_alert_recipient_email_uq').on(sql`lower(${t.email})`)],
 );
+
+// ---- AI usage limits (platform tables, no tenant data) ----
+
+/**
+ * Daily counters for Bedrock calls. One row per (UTC day, bucket). A bucket is a keyed hash of the
+ * caller's mailbox (or network, for demo accounts), or a fixed app-wide name — never a raw email
+ * or IP (src/lib/ai/identity.ts). RLS is on with NO policies: the app role can only count UP, via
+ * the SECURITY DEFINER function consume_ai_usage(), and can never read or reset a counter.
+ * Deliberately not linked to `user`, so deleting and re-creating an account doesn't reset it.
+ */
+export const aiUsageDaily = pgTable(
+  'ai_usage_daily',
+  {
+    usageDate: date('usage_date').notNull(),
+    bucket: text('bucket').notNull(),
+    count: integer('count').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.usageDate, t.bucket] })],
+);
+
+/**
+ * Accounts a platform admin has freed from the per-account limit (/admin/users). The app-wide
+ * limit still applies. RLS: a user may read their own row; only the privileged admin connection
+ * can write one.
+ */
+export const aiUsageUnlock = pgTable('ai_usage_unlock', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  grantedBy: text('granted_by').notNull(),
+  grantedAt: timestamp('granted_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 // ---- Web Push subscriptions: one row per browser/device a member has enabled push on ----
 // Stores the W3C PushSubscription (endpoint + p256dh/auth keys) so the notification dispatcher can

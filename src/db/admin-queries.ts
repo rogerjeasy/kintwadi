@@ -13,6 +13,7 @@ import { and, desc, eq, gte, isNull, or, sql } from 'drizzle-orm';
 import { getPlatformDb, logPlatformAccess, type PlatformActor } from './admin-db';
 import {
   accounts,
+  aiUsageUnlock,
   auditLog,
   platformAuthAudit,
   careCircle,
@@ -23,6 +24,7 @@ import {
   users,
 } from './schema';
 import { isPlatformAdminEmail } from '@/lib/admin/access';
+import { isDemoAccountEmail } from '@/lib/ai/identity';
 import type {
   Alert,
   AuditEvent,
@@ -437,7 +439,7 @@ const GUEST_EMAIL_SUFFIX = '@guest.kintwadi.demo';
 export async function getPlatformUsers(actor: PlatformActor): Promise<PlatformUser[]> {
   const db = getPlatformDb();
 
-  const [userRows, membershipRows, oauthRows, loginRows] = await Promise.all([
+  const [userRows, membershipRows, oauthRows, loginRows, unlockRows] = await Promise.all([
     db
       .select({
         id: users.id,
@@ -472,7 +474,9 @@ export async function getPlatformUsers(actor: PlatformActor): Promise<PlatformUs
         .where(eq(platformAuthAudit.action, 'login'))
         .groupBy(platformAuthAudit.actorUserId),
     ),
+    db.select({ userId: aiUsageUnlock.userId }).from(aiUsageUnlock),
   ]);
+  const aiUnlocked = new Set(unlockRows.map((r) => r.userId));
 
   const membershipsByUser = new Map<string, PlatformUserMembership[]>();
   for (const m of membershipRows) {
@@ -512,6 +516,8 @@ export async function getPlatformUsers(actor: PlatformActor): Promise<PlatformUs
             ? 'guest'
             : 'member',
         emailVerified: Boolean(u.emailVerified),
+        aiUnlocked: aiUnlocked.has(u.id),
+        isDemo: isDemoAccountEmail(u.email),
         hasPassword: Boolean(u.passwordHash),
         oauthProviders: providersByUser.get(u.id) ?? [],
         lastSignIn: lastLogin ? formatRelative(lastLogin) : null,

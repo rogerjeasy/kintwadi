@@ -13,7 +13,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { auth } from '@/auth';
-import { isPlatformAdminEmail } from '@/lib/admin/access';
+import { isVerifiedPlatformAdmin } from '@/lib/admin/verified-admin';
 import { getPlatformDb, isPlatformDbConfigured, logPlatformAccess } from '@/db/admin-db';
 import { careCircle } from '@/db/schema';
 import { serverLog, maskEmail } from '@/lib/log';
@@ -26,8 +26,8 @@ export async function POST(req: Request) {
   const session = await auth();
   serverLog('rag', 'ingestRoute', 'start', { email: maskEmail(session?.user?.email) });
 
-  // Fail-closed: valid session AND platform-admin allowlist.
-  if (!session?.user?.id || !isPlatformAdminEmail(session.user.email)) {
+  // Fail-closed: valid session AND platform-admin allowlist AND a confirmed email.
+  if (!session?.user?.id || !(await isVerifiedPlatformAdmin(session.user.id))) {
     serverLog('rag', 'ingestRoute', 'failure', { reason: 'forbidden' });
     return NextResponse.json({ ok: false, error: 'Forbidden' }, { status: 403 });
   }

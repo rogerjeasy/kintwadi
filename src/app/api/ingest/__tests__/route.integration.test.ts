@@ -9,9 +9,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const auth = vi.fn();
 vi.mock('@/auth', () => ({ auth: () => auth() }));
 
-const isPlatformAdminEmail = vi.fn();
-vi.mock('@/lib/admin/access', () => ({
-  isPlatformAdminEmail: (e: unknown) => isPlatformAdminEmail(e),
+const isVerifiedPlatformAdmin = vi.fn();
+vi.mock('@/lib/admin/verified-admin', () => ({
+  isVerifiedPlatformAdmin: (id: unknown) => isVerifiedPlatformAdmin(id),
 }));
 
 const isPlatformDbConfigured = vi.fn();
@@ -54,7 +54,7 @@ function fakeDb(circleIds: string[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.mockResolvedValue(ADMIN_SESSION);
-  isPlatformAdminEmail.mockReturnValue(true);
+  isVerifiedPlatformAdmin.mockResolvedValue(true);
   isRagConfigured.mockReturnValue(true);
   isPlatformDbConfigured.mockReturnValue(true);
   getPlatformDb.mockReturnValue(fakeDb([CIRCLE_ID]));
@@ -69,11 +69,11 @@ describe('the platform-admin gate (fail-closed)', () => {
     expect(backfillCircle).not.toHaveBeenCalled();
   });
 
-  it('403s a signed-in user who is NOT on the platform-admin allowlist', async () => {
-    isPlatformAdminEmail.mockReturnValue(false);
+  it('403s a signed-in user who is not a verified platform admin', async () => {
+    isVerifiedPlatformAdmin.mockResolvedValue(false);
     const res = await POST(post({}));
     expect(res.status).toBe(403);
-    expect(isPlatformAdminEmail).toHaveBeenCalledWith(ADMIN_SESSION.user.email);
+    expect(isVerifiedPlatformAdmin).toHaveBeenCalledWith(ADMIN_SESSION.user.id);
     expect(backfillCircle).not.toHaveBeenCalled();
   });
 

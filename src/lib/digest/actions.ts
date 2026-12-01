@@ -24,6 +24,8 @@ import {
 } from './translate';
 import { isSupportedLanguage } from './languages';
 import { isBedrockConfigured } from '@/lib/ask/bedrock';
+import { reserveAiCall } from '@/lib/ai/quota';
+import { AI_BLOCKED_ERROR, type AiBlock } from '@/lib/ai/types';
 import type { Digest, Feedback } from '@/components/digest/types';
 
 const GENERIC_ERROR = 'Something went wrong. Please try again.';
@@ -79,7 +81,7 @@ export async function loadDigest(dateStr: string): Promise<LoadDigestResult> {
   }
 }
 
-export type GenerateDigestResult = { ok: true; digest: Digest } | { ok: false; error: string };
+export type GenerateDigestResult = { ok: true; digest: Digest } | { ok: false; error: string; block?: AiBlock };
 
 /** Generate (or re-generate) and save the digest for a day. */
 export async function generateDigest(dateStr: string): Promise<GenerateDigestResult> {
@@ -93,6 +95,11 @@ export async function generateDigest(dateStr: string): Promise<GenerateDigestRes
     return { ok: false, error: 'Digests aren’t available yet — Bedrock is not configured.' };
   }
   try {
+    const block = await reserveAiCall(ctx.userId, 'digest');
+    if (block) {
+      serverLog('digest', 'generateDigest', 'failure', { actor: ctx.userId, reason: block.reason });
+      return { ok: false, error: AI_BLOCKED_ERROR, block };
+    }
     const digest = await generateDigestForDate(
       { userId: ctx.userId, circleId: ctx.circleId, membershipId: ctx.membershipId },
       dateStr,
@@ -106,7 +113,7 @@ export async function generateDigest(dateStr: string): Promise<GenerateDigestRes
 
 export type TranslateDigestResult =
   | { ok: true; translation: DigestNarrativeTranslation }
-  | { ok: false; error: string };
+  | { ok: false; error: string; block?: AiBlock };
 
 /**
  * Translate a digest's narrative into the caller's language (the diaspora feature). RLS-scoped:
@@ -143,6 +150,13 @@ export async function translateDigest(digestId: string, lang: string): Promise<T
     if (cached) {
       serverLog('digest', 'translateDigest', 'success', { actor: ctx.userId, lang, cached: true });
       return { ok: true, translation: cached };
+    }
+
+    // Saved translations (above) are free; only a new one counts.
+    const block = await reserveAiCall(ctx.userId, 'translate');
+    if (block) {
+      serverLog('digest', 'translateDigest', 'failure', { actor: ctx.userId, lang, reason: block.reason });
+      return { ok: false, error: AI_BLOCKED_ERROR, block };
     }
 
     // Model call OUTSIDE any transaction; then a short best-effort cache write.

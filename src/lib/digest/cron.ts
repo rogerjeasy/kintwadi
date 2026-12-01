@@ -24,6 +24,7 @@ import { serverLog } from '@/lib/log';
 import { getAppOrigin } from '@/lib/url';
 import { sendDigestEmail } from '@/lib/email';
 import { generateDigestForCircleSystem } from './generate';
+import { reserveNightlyCall } from '@/lib/ai/reserve';
 import { translateNarrative, cacheDigestTranslation, type DigestNarrativeTranslation } from './translate';
 import { ENGLISH_CODE } from './languages';
 
@@ -109,6 +110,13 @@ export async function runDigestCron(opts?: { now?: Date; force?: boolean }): Pro
     const recipientName = c.recipientFullName?.trim().split(/\s+/)[0] || 'Your loved one';
 
     try {
+      // Every circle gets a digest by default, so cap the job: mass sign-ups must not raise the
+      // bill. Skipped circles aren't marked as sent.
+      if (!(await reserveNightlyCall(db))) {
+        result.skipped += 1;
+        serverLog('digest', 'cron', 'skipped', { circle: c.id, reason: 'nightly_limit' });
+        continue;
+      }
       const digest = await generateDigestForCircleSystem(db, c.id, localDate);
 
       // Mark sent immediately so a re-fire this hour (or a partial email failure below) can't
@@ -137,6 +145,10 @@ export async function runDigestCron(opts?: { now?: Date; force?: boolean }): Pro
       const byLanguage = new Map<string, DigestNarrativeTranslation>();
       let cachedTranslations: Record<string, DigestNarrativeTranslation> = {};
       for (const lang of languages) {
+        if (!(await reserveNightlyCall(db))) {
+          serverLog('digest', 'cron', 'skipped', { circle: c.id, reason: 'nightly_limit_translation' });
+          break; // the email still goes out, in English
+        }
         const t = await translateNarrative({ id: digest.id, headline: digest.headline, paragraphs: digest.paragraphs }, lang);
         if (t) {
           byLanguage.set(lang, t);

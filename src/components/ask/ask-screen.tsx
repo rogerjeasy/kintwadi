@@ -28,6 +28,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AiLimitDialog } from "@/components/ai/ai-limit-dialog";
+import type { AiBlock } from "@/lib/ai/types";
 import { Composer } from "./composer";
 import { ConversationList } from "./conversation-list";
 import { AssistantMessage, ThinkingBubble, UserBubble } from "./message";
@@ -55,6 +57,7 @@ export function AskScreen({ recipientName, conversations: initialList, initialCo
   const [messages, setMessages] = React.useState<Message[]>(initialConversation?.messages ?? []);
   const [input, setInput] = React.useState("");
   const [thinking, setThinking] = React.useState(false);
+  const [aiBlock, setAiBlock] = React.useState<AiBlock | null>(null);
   const [loadingConv, setLoadingConv] = React.useState(false);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [pendingDelete, setPendingDelete] = React.useState<ConversationSummary | null>(null);
@@ -73,7 +76,8 @@ export function AskScreen({ recipientName, conversations: initialList, initialCo
     async (question: string) => {
       const q = question.trim();
       if (!q || thinking) return;
-      setMessages((prev) => [...prev, { id: `m-${idRef.current++}`, role: "user", text: q }]);
+      const questionId = `m-${idRef.current++}`;
+      setMessages((prev) => [...prev, { id: questionId, role: "user", text: q }]);
       setInput("");
       setThinking(true);
       try {
@@ -93,6 +97,11 @@ export function AskScreen({ recipientName, conversations: initialList, initialCo
               ...rest,
             ];
           });
+        } else if (res.block) {
+          // Nothing was sent: put the question back in the box so it isn't lost.
+          setMessages((prev) => prev.filter((m) => m.id !== questionId));
+          setInput(q);
+          setAiBlock(res.block);
         } else {
           toast.error(res.error);
           setMessages((prev) => [...prev, { id: `m-${idRef.current++}`, role: "assistant", text: res.error }]);
@@ -263,6 +272,8 @@ export function AskScreen({ recipientName, conversations: initialList, initialCo
           <div className="mt-4 min-h-0 flex-1">{list}</div>
         </SheetContent>
       </Sheet>
+
+      <AiLimitDialog block={aiBlock} onClose={() => setAiBlock(null)} />
 
       {/* Delete confirmation */}
       <AlertDialog open={pendingDelete !== null} onOpenChange={(o) => !o && setPendingDelete(null)}>

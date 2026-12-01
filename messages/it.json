@@ -3316,5 +3316,44 @@
         "body": "Se ritieni che le informazioni sanitarie possano essere state gestite in modo improprio, contatta <a>privacy@kintwadi.app</a> e indagheremo."
       }
     }
+  },
+  "aiLimit": {
+    "account_limit": {
+      "title": "Hai raggiunto il limite IA di oggi",
+      "body": "Ogni account ha {limit} richieste IA al giorno, condivise tra domande, riepiloghi e traduzioni. Ripristino: {time}."
+    },
+    "demo_limit": {
+      "title": "Hai raggiunto il limite della demo di oggi",
+      "body": "La demo consente {limit} richieste IA al giorno per rete. Ripristino: {time}. Il resto della demo continua a funzionare."
+    },
+    "app_limit": {
+      "title": "Kintwadi ha raggiunto il limite IA di oggi",
+      "body": "Oggi sono state usate tutte le richieste IA disponibili nell’app. Ripristino: {time}. Tutto il resto continua a funzionare."
+    },
+    "verify_email": {
+      "title": "Conferma la tua email per usare l’IA",
+      "body": "Prima di usare le funzioni IA, conferma il tuo indirizzo email. Ti invieremo un link."
+    },
+    "contactUnlock": "Per aumentare l’utilizzo e rimuovere il limite, contatta <email></email>.",
+    "contactQuestion": "Domande? Contatta <email></email>.",
+    "emailCta": "Richiedi lo sblocco",
+    "mailSubject": "Sblocca il mio utilizzo dell’IA di Kintwadi",
+    "close": "Chiudi",
+    "sendLink": "Invia link di conferma",
+    "sent": "Link inviato. Controlla la posta in arrivo e lo spam, poi aprilo in questo browser.",
+    "tooMany": "Hai richiesto troppi link oggi. Riprova domani o contatta {email}.",
+    "failed": "Impossibile inviare il link. Riprova o contatta {email}.",
+    "verify": {
+      "title": "Conferma la tua email",
+      "requestBody": "Dobbiamo confermare che questo indirizzo email sia tuo. Accedi, poi richiedi un link.",
+      "confirmBody": "Premi il pulsante per confermare il tuo indirizzo email.",
+      "confirm": "Conferma email",
+      "done": "La tua email è confermata.",
+      "invalid": "Questo link non è valido, è scaduto o riguarda un altro account. Puoi richiederne uno nuovo.",
+      "signIn": "Accedi all’account da confermare, poi riprova.",
+      "signInCta": "Accedi",
+      "failed": "Qualcosa è andato storto. Riprova.",
+      "continue": "Continua"
+    }
   }
 }

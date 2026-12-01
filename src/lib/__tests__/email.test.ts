@@ -78,6 +78,17 @@ describe('email delivery', () => {
     expect(resendSend).not.toHaveBeenCalled();
   });
 
+  it('fails in production when nothing is configured, and never logs the private link', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      const { sendPasswordResetEmail } = await loadEmail({});
+      await expect(sendPasswordResetEmail('user@example.com', 'https://app/reset?token=secret')).rejects.toThrow();
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('delivers through the MOCKED SES client when EMAIL_PROVIDER=ses', async () => {
     sesSendMock.mockResolvedValue({});
     const { sendPasswordResetEmail } = await loadEmail({

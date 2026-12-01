@@ -147,7 +147,7 @@ const DEMO_EMAILS = [
   'antonio@kintwadi.demo',
   'rosa@kintwadi.demo',
   'chen@kintwadi.demo',
-  'admin@kintwadi.demo',
+  'admin@kintwadi.demo', // no longer created (its password was public); kept here so re-seeding removes it
 ];
 
 /**
@@ -217,12 +217,7 @@ async function main() {
     .values({ name: 'Rosa Mendoza', email: 'rosa@kintwadi.demo', passwordHash })
     .returning();
 
-  // Platform super-admin (Kintwadi staff). Belongs to NO circle — they operate the platform
-  // console at /admin. Access is granted by listing this email in PLATFORM_ADMIN_EMAILS.
-  await db
-    .insert(schema.users)
-    .values({ name: 'Kintwadi Admin', email: 'admin@kintwadi.demo', passwordHash })
-    .returning();
+  // 🔒 No platform admin is seeded: these passwords are public. See README → "Platform admin".
 
   // The care circle + the person being cared for.
   const [circle] = await db
@@ -1095,7 +1090,6 @@ async function main() {
   console.log(`  Care recipient  antonio@kintwadi.demo  ${DEMO_PASSWORD}`);
   console.log(`  Read-only       rosa@kintwadi.demo     ${DEMO_PASSWORD}`);
   console.log(`  Clinician       chen@kintwadi.demo     ${DEMO_PASSWORD}   (read-mostly clinical view)`);
-  console.log(`  Platform admin  admin@kintwadi.demo    ${DEMO_PASSWORD}   (→ /admin)`);
 
   await client.end();
 }
