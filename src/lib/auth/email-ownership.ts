@@ -14,7 +14,7 @@ import type { Tx } from '@/db/rls';
 import { revokeSessions } from './session-version';
 import { hashToken, randomToken } from './tokens';
 
-type IdentityDb = Pick<Tx, 'select' | 'insert' | 'update' | 'delete'>;
+type IdentityDb = Pick<Tx, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 

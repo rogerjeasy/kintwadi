@@ -58,8 +58,9 @@ Authentication and authorization are **defense-in-depth and fail-closed**. Never
    `reserveIndexing(userId)` instead. Only the admin backfill is not counted.
 8. **Sessions must stay revocable, and links must not trust the request.**
    - When control of an account changes (password reset or change, email confirmed or changed),
-     call `revokeSessions()` in the same transaction. Use src/lib/auth/account-access.ts for
-     password and email changes.
+     call `revokeSessions()` in the same transaction. It also stops push notifications. Use
+     src/lib/auth/account-access.ts for password changes, resets and email changes, and lock the
+     `user` row before touching reset tokens.
    - At sign-in, the token's version must come from the same read as the password or OAuth link.
    - Don't turn on linking OAuth accounts to a signed-in user (see `getUser` in src/auth.ts).
    - Build every emailed or shared link with `getAppOrigin()`, never from request headers.

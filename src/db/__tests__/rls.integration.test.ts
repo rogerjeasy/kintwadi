@@ -33,7 +33,13 @@ import {
   reserveNightlyCall,
   reserveVerificationEmail,
 } from '@/lib/ai/reserve';
-import { replacePassword, resetAccessForNewEmail } from '@/lib/auth/account-access';
+import {
+  completePasswordReset,
+  issuePasswordReset,
+  replacePassword,
+  resetAccessForNewEmail,
+} from '@/lib/auth/account-access';
+import { hashToken } from '@/lib/auth/tokens';
 import { revokeSessions } from '@/lib/auth/session-version';
 import {
   confirmEmailFromOAuth,
@@ -622,6 +628,109 @@ describe.skipIf(!RUN)('Aurora RLS — DB-enforced tenant isolation', () => {
       expect(await sessionVersion(u.id)).toBe(before + 1);
       expect(await resetTokens(u.id)).toBe(0);
       expect(await oauthCount(u.id)).toBe(0);
+    });
+
+    const inTx = <T>(fn: (tx: Tx) => Promise<T>) => identityDb().transaction((tx) => fn(tx as unknown as Tx));
+    async function addDevice(userId: string, circleId: string) {
+      const [m] = await admin`
+        insert into membership (circle_id, user_id, role, status) values (${circleId}, ${userId}, 'family', 'active') returning id`;
+      await admin`insert into push_subscription (circle_id, membership_id, endpoint, p256dh, auth)
+                  values (${circleId}, ${m.id}, ${'https://push.example/' + randomUUID()}, 'k', 'a')`;
+    }
+    const devices = async (userId: string) =>
+      (await admin`select 1 from push_subscription p join membership m on m.id = p.membership_id where m.user_id = ${userId}`).length;
+
+    it('signing out everywhere stops push notifications in every circle, for that user only', async () => {
+      const a = await newUser(`pa-${randomUUID()}@example.org`);
+      const b = await newUser(`pb-${randomUUID()}@example.org`);
+      await addDevice(a.id, ids.circleA);
+      await addDevice(a.id, ids.circleB);
+      await addDevice(b.id, ids.circleA);
+      await inTx((tx) => revokeSessions(tx, a.id, { removeOAuth: false })); // as the app role, under RLS
+      expect(await devices(a.id)).toBe(0);
+      expect(await devices(b.id)).toBe(1);
+    });
+
+    it('moving an account to a new email stops push on the old devices, for that user only', async () => {
+      const a = await newUser(`pm-${randomUUID()}@example.org`);
+      const b = await newUser(`pn-${randomUUID()}@example.org`);
+      await addDevice(a.id, ids.circleA);
+      await addDevice(b.id, ids.circleA);
+      // The admin console's connection bypasses RLS, so the delete itself must be limited to one user.
+      await drizzle(admin).transaction((tx) => resetAccessForNewEmail(tx as unknown as Tx, a.id));
+      expect(await devices(a.id)).toBe(0);
+      expect(await devices(b.id)).toBe(1);
+    });
+
+    describe('password reset links', () => {
+      // The same steps, in the same order, as adminUpdateUser().
+      const move = async (tx: Pick<Tx, 'execute'>, id: string, email: string) => {
+        await tx.execute(sql`update "user" set email = ${email} where id = ${id}`);
+        await resetAccessForNewEmail(tx as Tx, id);
+      };
+      const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+      it('works once, then sets the password and signs everyone out', async () => {
+        const u = await newUser(`r1-${randomUUID()}@example.org`);
+        const before = await sessionVersion(u.id);
+        const token = await inTx((tx) => issuePasswordReset(tx, u.id, u.email));
+        expect(token).not.toBeNull();
+        expect(await inTx((tx) => completePasswordReset(tx, u.id, hashToken(token!), 'new'))).toBe(true);
+        expect(await passwordOf(u.id)).toBe('new');
+        expect(await sessionVersion(u.id)).toBe(before + 1);
+        expect(await inTx((tx) => completePasswordReset(tx, u.id, hashToken(token!), 'again'))).toBe(false);
+        expect(await passwordOf(u.id)).toBe('new');
+      });
+
+      it('rejects expired links and links for another account', async () => {
+        const u = await newUser(`r2-${randomUUID()}@example.org`);
+        const other = await newUser(`r3-${randomUUID()}@example.org`);
+        const token = (await inTx((tx) => issuePasswordReset(tx, u.id, u.email)))!;
+        expect(await inTx((tx) => completePasswordReset(tx, other.id, hashToken(token), 'x'))).toBe(false);
+        await admin`update password_reset_token set expires_at = now() - interval '1 minute' where user_id = ${u.id}`;
+        expect(await inTx((tx) => completePasswordReset(tx, u.id, hashToken(token), 'x'))).toBe(false);
+        expect(await passwordOf(u.id)).toBeNull();
+      });
+
+      it('unlinks Google/Apple only when a password account was never confirmed', async () => {
+        const run = async (password: string | null, verified: boolean) => {
+          const u = await newUser(`r4-${randomUUID()}@example.org`);
+          await admin`update "user" set password_hash = ${password}, email_verified = ${verified ? new Date().toISOString() : null} where id = ${u.id}`;
+          await addOAuth(u.id);
+          const token = (await inTx((tx) => issuePasswordReset(tx, u.id, u.email)))!;
+          await inTx((tx) => completePasswordReset(tx, u.id, hashToken(token), 'new'));
+          return oauthCount(u.id);
+        };
+        expect(await run('old', false)).toBe(0);
+        expect(await run('old', true)).toBe(1);
+        expect(await run(null, false)).toBe(1);
+      });
+
+      it('creates no link when the email change happens first', async () => {
+        const u = await newUser(`r5-${randomUUID()}@example.org`);
+        let request!: Promise<string | null>;
+        await drizzle(admin).transaction(async (tx) => {
+          await move(tx as unknown as Tx, u.id, `moved-${u.email}`); // not committed yet
+          request = inTx((t) => issuePasswordReset(t, u.id, u.email)); // looked the account up earlier
+          await pause(200);
+        });
+        expect(await request).toBeNull();
+        expect(await resetTokens(u.id)).toBe(0);
+      });
+
+      it('cancels the link when the reset request happens first', async () => {
+        const u = await newUser(`r6-${randomUUID()}@example.org`);
+        let change!: Promise<unknown>;
+        const token = await inTx(async (tx) => {
+          const t = await issuePasswordReset(tx, u.id, u.email); // not committed yet
+          change = drizzle(admin).transaction((atx) => move(atx as unknown as Tx, u.id, `moved-${u.email}`));
+          await pause(200);
+          return t;
+        });
+        await change;
+        expect(await inTx((tx) => completePasswordReset(tx, u.id, hashToken(token!), 'attacker'))).toBe(false);
+        expect(await passwordOf(u.id)).toBeNull();
+      });
     });
 
     it('revokes only the given account', async () => {
