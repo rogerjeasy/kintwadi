@@ -43,6 +43,8 @@ function isPublic(pathname: string): boolean {
   return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
+const SESSION_COOKIE = /^(__Secure-)?authjs\.session-token(\.\d+)?$/;
+
 function hasSessionCookie(req: NextRequest): boolean {
   return Boolean(
     req.cookies.get('authjs.session-token') ?? req.cookies.get('__Secure-authjs.session-token'),
@@ -51,6 +53,19 @@ function hasSessionCookie(req: NextRequest): boolean {
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  // The server rejected this session (revoked or expired), but its cookie is still here. Remove it,
+  // or the redirect below would loop between /sign-in and /dashboard.
+  if (pathname === '/sign-in' && req.nextUrl.searchParams.get('session') === 'expired') {
+    const res = NextResponse.next();
+    for (const { name } of req.cookies.getAll()) {
+      if (SESSION_COOKIE.test(name)) {
+        res.cookies.set(name, '', { path: '/', maxAge: 0, httpOnly: true, sameSite: 'lax', secure: name.startsWith('__Secure-') });
+      }
+    }
+    return res;
+  }
+
   const authed = hasSessionCookie(req);
 
   // Signed-in users shouldn't land on the auth screens — send them into the app.

@@ -8,8 +8,16 @@ import { eq, sql, type SQL } from 'drizzle-orm';
 import { aiUsageUnlock, users } from '@/db/schema';
 import { isPlatformAdminEmail } from '@/lib/admin/access';
 import type { Tx } from '@/db/rls';
-import { isDemoAccountEmail, quotaBucket } from './identity';
-import { aiLimits, APP_BUCKET, NIGHTLY_BUCKET, nextUtcMidnight } from './limits';
+import { isDemoAccountEmail, quotaBucket, verificationBuckets } from './identity';
+import {
+  aiLimits,
+  APP_BUCKET,
+  INDEX_BUCKET,
+  NIGHTLY_BUCKET,
+  nextUtcMidnight,
+  VERIFY_EMAIL_BUCKET,
+  VERIFY_EMAIL_LIMITS,
+} from './limits';
 import type { AiBlock, AiBlockReason } from './types';
 
 type Executor = { execute: (query: SQL) => PromiseLike<unknown> };
@@ -75,4 +83,35 @@ export async function reserveInTx(tx: Tx, userId: string, forwardedFor: string |
  */
 export async function reserveNightlyCall(db: Executor): Promise<boolean> {
   return (await consumeUsage(db, [{ bucket: NIGHTLY_BUCKET, limit: aiLimits().nightly }])) === null;
+}
+
+/**
+ * Count one post or document being added to search. This doesn't use up AI requests or need a
+ * confirmed email (so earlier records are searchable once it is), but it has its own limits.
+ * False means keep the record and skip indexing it.
+ */
+export async function reserveIndexingInTx(tx: Tx, userId: string, forwardedFor: string | null): Promise<boolean> {
+  const [user] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) throw new Error('unknown_user');
+  const limits = aiLimits();
+  const full = await consumeUsage(tx, [
+    { bucket: `index-${quotaBucket(user.email, forwardedFor)}`, limit: limits.indexAccount },
+    { bucket: INDEX_BUCKET, limit: limits.indexApp },
+  ]);
+  return full === null;
+}
+
+/** Count one confirmation email, so sign-ups can't be used to flood someone's inbox. */
+export async function reserveVerificationEmail(
+  db: Executor,
+  email: string,
+  forwardedFor: string | null,
+): Promise<boolean> {
+  const { mailbox, network } = verificationBuckets(email, forwardedFor);
+  const full = await consumeUsage(db, [
+    { bucket: mailbox, limit: VERIFY_EMAIL_LIMITS.mailbox },
+    { bucket: network, limit: VERIFY_EMAIL_LIMITS.network },
+    { bucket: VERIFY_EMAIL_BUCKET, limit: VERIFY_EMAIL_LIMITS.app },
+  ]);
+  return full === null;
 }

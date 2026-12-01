@@ -50,11 +50,22 @@ export function networkPrefix(forwardedFor: string | null): string {
     .join(':');
 }
 
-export function quotaBucket(email: string, forwardedFor: string | null): string {
+function hashed(kind: string, value: string): string {
   const secret = process.env.AUTH_SECRET;
-  if (!secret) throw new Error('AUTH_SECRET is required for AI usage limits.');
-  const [kind, value] = isDemoAccountEmail(email)
-    ? ['demo', networkPrefix(forwardedFor)]
-    : ['account', canonicalEmail(email)];
+  if (!secret) throw new Error('AUTH_SECRET is required for usage limits.');
   return `${kind}:${createHmac('sha256', secret).update(`ai-usage:${kind}:${value}`).digest('hex')}`;
+}
+
+export function quotaBucket(email: string, forwardedFor: string | null): string {
+  return isDemoAccountEmail(email)
+    ? hashed('demo', networkPrefix(forwardedFor))
+    : hashed('account', canonicalEmail(email));
+}
+
+/** Buckets for confirmation emails. Like AI limits, they survive deleting the account. */
+export function verificationBuckets(email: string, forwardedFor: string | null): { mailbox: string; network: string } {
+  return {
+    mailbox: hashed('verify-mailbox', canonicalEmail(email)),
+    network: hashed('verify-network', networkPrefix(forwardedFor)),
+  };
 }

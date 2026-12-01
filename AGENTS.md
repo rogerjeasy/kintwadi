@@ -54,8 +54,13 @@ Authentication and authorization are **defense-in-depth and fail-closed**. Never
    first Bedrock call. Return its `block` so the UI can show `AiLimitDialog`. Background jobs
    without a user call `reserveNightlyCall(db)` before each model call. If the check throws, refuse
    the request. Never check limits only in the client, in memory, or with a separate read and
-   write: `consume_ai_usage()` is atomic for a reason. The one exception is search indexing
-   (embeddings) when a document or timeline post is saved, or in the admin backfill.
+   write: `consume_ai_usage()` is atomic for a reason. Adding records to search (embeddings) uses
+   `reserveIndexing(userId)` instead. Only the admin backfill is not counted.
+8. **Sessions must stay revocable, and links must not trust the request.**
+   - When control of an account changes (password reset, email confirmed), call `revokeSessions()`
+     in the same transaction.
+   - Don't turn on linking OAuth accounts to a signed-in user (see `getUser` in src/auth.ts).
+   - Build every emailed or shared link with `getAppOrigin()`, never from request headers.
 
 If a change would bypass any of the above, stop and flag it instead of shipping it.
 

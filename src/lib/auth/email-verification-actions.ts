@@ -8,11 +8,12 @@
  */
 import { z } from 'zod';
 import { eq } from 'drizzle-orm';
-import { auth } from '@/auth';
+import { headers } from 'next/headers';
+import { auth, signOut } from '@/auth';
 import { db } from '@/db';
 import { users } from '@/db/schema';
 import { requireSession } from '@/db/dal';
-import { consumeUsage } from '@/lib/ai/reserve';
+import { reserveVerificationEmail } from '@/lib/ai/reserve';
 import { sendEmailVerificationEmail } from '@/lib/email';
 import { serverLog } from '@/lib/log';
 import { getAppOrigin } from '@/lib/url';
@@ -20,8 +21,6 @@ import { consumeEmailToken, issueEmailToken } from './email-ownership';
 
 export type RequestVerificationResult = { ok: true } | { ok: false; reason: 'too_many' | 'failed' };
 export type ConfirmEmailResult = { ok: true } | { ok: false; reason: 'sign_in' | 'invalid' | 'failed' };
-
-const MAX_EMAILS_PER_DAY = 3;
 
 export async function requestEmailVerification(): Promise<RequestVerificationResult> {
   const session = await requireSession();
@@ -39,8 +38,8 @@ export async function requestEmailVerification(): Promise<RequestVerificationRes
       return { ok: true };
     }
 
-    const full = await consumeUsage(db, [{ bucket: `verify-email:${userId}`, limit: MAX_EMAILS_PER_DAY }]);
-    if (full) {
+    const forwardedFor = (await headers()).get('x-forwarded-for');
+    if (!(await reserveVerificationEmail(db, user.email, forwardedFor))) {
       serverLog('auth', 'requestEmailVerification', 'failure', { actor: userId, reason: 'too_many' });
       return { ok: false, reason: 'too_many' };
     }
@@ -81,6 +80,12 @@ export async function confirmEmail(formData: FormData): Promise<ConfirmEmailResu
       return { ok: false, reason: 'invalid' };
     }
     serverLog('auth', 'confirmEmail', 'success', { actor: userId });
+    try {
+      // Confirming ended this session too, so clear its cookie. The page asks for a new sign-in.
+      await signOut({ redirect: false });
+    } catch (err) {
+      serverLog('auth', 'confirmEmail.signOut', 'failure', { actor: userId, reason: (err as Error)?.name ?? 'error' });
+    }
     return { ok: true };
   } catch (err) {
     serverLog('auth', 'confirmEmail', 'failure', { actor: userId, reason: (err as Error)?.name ?? 'error' });

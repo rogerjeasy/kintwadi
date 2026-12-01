@@ -57,7 +57,7 @@ export function VerifyEmailCard({ token }: { token: string | null }) {
 
       {state === "done" ? (
         <Button asChild>
-          <Link href="/dashboard">{t("verify.continue")}</Link>
+          <Link href="/sign-in?session=expired">{t("verify.signInCta")}</Link>
         </Button>
       ) : state === "sign_in" ? (
         <Button asChild>
