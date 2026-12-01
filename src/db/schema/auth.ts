@@ -22,6 +22,8 @@ export const users = pgTable(
     // Account preferences (Settings → Account). Nullable; the UI falls back to sensible defaults.
     language: text('language'),
     timezone: text('timezone'),
+    // Raise to sign the account out everywhere (src/lib/auth/session-version.ts).
+    sessionVersion: integer('session_version').notNull().default(0),
   },
   // Case-insensitive uniqueness: one identity per email regardless of casing, so the
   // Credentials provider and the OAuth adapter can't create duplicate accounts.

@@ -6,13 +6,14 @@
  * social sign-in which redirects. Identity tables have no RLS, so these use the base `db`.
  */
 import { z } from 'zod';
-import { sql, eq } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { AuthError } from 'next-auth';
 import { redirect } from 'next/navigation';
 import { db } from '@/db';
 import { users, passwordResetTokens } from '@/db/schema';
 import { hashPassword } from '@/lib/password';
 import { randomToken, hashToken } from '@/lib/auth/tokens';
+import { revokeSessions } from '@/lib/auth/session-version';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { signIn, signOut, authProviders, auth } from '@/auth';
 import { isPlatformAdminEmail } from '@/lib/admin/access';
@@ -190,6 +191,8 @@ export async function requestPasswordReset(formData: FormData): Promise<ActionRe
   const parsed = z.string().trim().email().safeParse((formData.get('email') ?? '').toString());
   if (!parsed.success) return { ok: false, error: 'Please enter a valid email address.' };
   const email = parsed.data.toLowerCase();
+  // Before the lookup: if this fails, it must fail the same way whether or not the account exists.
+  const origin = await getAppOrigin();
 
   const [user] = await db
     .select({ id: users.id, email: users.email })
@@ -205,7 +208,6 @@ export async function requestPasswordReset(formData: FormData): Promise<ActionRe
       tokenHash: hashToken(token),
       expiresAt: new Date(Date.now() + RESET_TTL_MS),
     });
-    const origin = await getAppOrigin();
     const resetUrl = `${origin}/reset-password?token=${token}&uid=${user.id}`;
     try {
       await sendPasswordResetEmail(user.email, resetUrl);
@@ -252,10 +254,30 @@ export async function resetPassword(formData: FormData): Promise<ActionResult> {
   }
 
   const passwordHash = await hashPassword(password);
-  await db.transaction(async (tx) => {
+  const done = await db.transaction(async (tx) => {
+    // Claim the token inside the transaction, so it can't be used twice at the same time.
+    const claimed = await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: new Date() })
+      .where(and(eq(passwordResetTokens.id, row.id), isNull(passwordResetTokens.usedAt)))
+      .returning({ id: passwordResetTokens.id });
+    if (claimed.length === 0) return false;
+    const [before] = await tx
+      .select({ passwordHash: users.passwordHash, emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.id, uid))
+      .limit(1);
     await tx.update(users).set({ passwordHash }).where(eq(users.id, uid));
-    await tx.update(passwordResetTokens).set({ usedAt: new Date() }).where(eq(passwordResetTokens.id, row.id));
+    // Whoever had access before must lose it: end every session, cancel other reset links and, if
+    // this password account was never confirmed, unlink Google/Apple.
+    await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, uid));
+    await revokeSessions(tx, uid, { removeOAuth: Boolean(before?.passwordHash) && !before?.emailVerified });
+    return true;
   });
+  if (!done) {
+    serverLog('auth', 'resetPassword', 'failure', { actor: uid, reason: 'token_already_used' });
+    return { ok: false, error: 'This reset link is invalid or has expired. Please request a new one.' };
+  }
   serverLog('auth', 'resetPassword', 'success', { actor: uid });
   return { ok: true };
 }

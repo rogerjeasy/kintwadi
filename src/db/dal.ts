@@ -24,7 +24,7 @@ export async function getSessionUserId(): Promise<string | null> {
 export async function requireSession() {
   const session = await auth();
   if (!session?.user?.id) {
-    redirect('/sign-in');
+    redirect('/sign-in?session=expired');
   }
   return session.user;
 }
@@ -38,7 +38,7 @@ export async function requireSession() {
 export async function requirePlatformAdmin() {
   const session = await auth();
   if (!session?.user?.id) {
-    redirect('/sign-in');
+    redirect('/sign-in?session=expired');
   }
   if (!isPlatformAdminEmail(session.user.email)) {
     redirect('/dashboard');

@@ -27,7 +27,13 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
-import { reserveInTx, reserveNightlyCall } from '@/lib/ai/reserve';
+import {
+  reserveIndexingInTx,
+  reserveInTx,
+  reserveNightlyCall,
+  reserveVerificationEmail,
+} from '@/lib/ai/reserve';
+import { revokeSessions } from '@/lib/auth/session-version';
 import {
   confirmEmailFromOAuth,
   consumeEmailToken,
@@ -485,6 +491,31 @@ describe.skipIf(!RUN)('Aurora RLS — DB-enforced tenant isolation', () => {
       await expect(reserve(randomUUID())).rejects.toThrow();
     });
 
+    it('limits confirmation emails per mailbox, even after re-registering or using an alias', async () => {
+      const db = drizzle(app);
+      for (let i = 0; i < 3; i++) expect(await reserveVerificationEmail(db, 'victim@gmail.com', `203.0.113.${i}`)).toBe(true);
+      expect(await reserveVerificationEmail(db, 'vic.tim+1@gmail.com', '198.51.100.9')).toBe(false);
+    });
+
+    it('limits confirmation emails per network, and does not use up AI requests', async () => {
+      const db = drizzle(app);
+      for (let i = 0; i < 10; i++) expect(await reserveVerificationEmail(db, `n${i}@example.org`, IP)).toBe(true);
+      expect(await reserveVerificationEmail(db, 'n-last@example.org', IP)).toBe(false);
+      expect(await reserve(await newUser('n0@example.org'))).toBeNull();
+    });
+
+    it('limits indexing per account and app-wide, separately from AI requests', async () => {
+      vi.stubEnv('AI_DAILY_LIMIT_INDEX_PER_ACCOUNT', '2');
+      vi.stubEnv('AI_DAILY_LIMIT_INDEX_APP', '3');
+      const index = (id: string) =>
+        drizzle(app).transaction((tx) => reserveIndexingInTx(tx as unknown as Tx, id, IP));
+      const a = await newUser(`ix-${randomUUID()}@example.org`);
+      const b = await newUser(`ix-${randomUUID()}@example.org`);
+      expect([await index(a), await index(a), await index(a)]).toEqual([true, true, false]);
+      expect([await index(b), await index(b)]).toEqual([true, false]);
+      await useUp(a);
+    });
+
     it('caps nightly digest calls separately', async () => {
       const db = drizzle(admin);
       expect(await reserveNightlyCall(db)).toBe(true);
@@ -515,6 +546,47 @@ describe.skipIf(!RUN)('Aurora RLS — DB-enforced tenant isolation', () => {
       expect(await consumeEmailToken(identityDb(), u.id, token)).toBe(true);
       expect(await isVerified(u.id)).toBe(true);
       expect(await consumeEmailToken(identityDb(), u.id, token)).toBe(false);
+    });
+
+    const sessionVersion = async (id: string) =>
+      (await admin`select session_version from "user" where id = ${id}`)[0].session_version as number;
+    const addOAuth = (id: string) =>
+      admin`insert into account (user_id, type, provider, provider_account_id) values (${id}, 'oidc', 'google', ${randomUUID()})`;
+    const oauthCount = async (id: string) => (await admin`select 1 from account where user_id = ${id}`).length;
+
+    it('signs out everyone and removes earlier OAuth links when a password account is confirmed', async () => {
+      const u = await newUser(`pre-${randomUUID()}@example.org`);
+      await admin`update "user" set password_hash = 'x' where id = ${u.id}`;
+      await addOAuth(u.id); // whoever registered the address first could have linked their own
+      const before = await sessionVersion(u.id);
+      const token = await issueEmailToken(identityDb(), u);
+      expect(await consumeEmailToken(identityDb(), u.id, token)).toBe(true);
+      expect(await sessionVersion(u.id)).toBe(before + 1);
+      expect(await oauthCount(u.id)).toBe(0);
+    });
+
+    it('keeps the only sign-in method of an account created with OAuth', async () => {
+      const u = await newUser(`oa-${randomUUID()}@example.org`);
+      await addOAuth(u.id);
+      const token = await issueEmailToken(identityDb(), u);
+      await consumeEmailToken(identityDb(), u.id, token);
+      expect(await oauthCount(u.id)).toBe(1);
+    });
+
+    it('does not sign anyone out for an invalid link', async () => {
+      const u = await newUser(`bad-${randomUUID()}@example.org`);
+      const before = await sessionVersion(u.id);
+      expect(await consumeEmailToken(identityDb(), u.id, 'not-a-real-token')).toBe(false);
+      expect(await sessionVersion(u.id)).toBe(before);
+    });
+
+    it('revokes only the given account', async () => {
+      const a = await newUser(`ra-${randomUUID()}@example.org`);
+      const b = await newUser(`rb-${randomUUID()}@example.org`);
+      const [av, bv] = [await sessionVersion(a.id), await sessionVersion(b.id)];
+      await revokeSessions(identityDb(), a.id, { removeOAuth: false });
+      expect(await sessionVersion(a.id)).toBe(av + 1);
+      expect(await sessionVersion(b.id)).toBe(bv);
     });
 
     it('rejects a link issued to another account', async () => {

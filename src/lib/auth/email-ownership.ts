@@ -11,6 +11,7 @@ import { and, eq, gt, isNull, like, sql } from 'drizzle-orm';
 import { users, verificationTokens } from '@/db/schema';
 import { isPlatformAdminEmail } from '@/lib/admin/access';
 import type { Tx } from '@/db/rls';
+import { revokeSessions } from './session-version';
 import { hashToken, randomToken } from './tokens';
 
 type IdentityDb = Pick<Tx, 'select' | 'insert' | 'update' | 'delete'>;
@@ -32,9 +33,18 @@ export async function issueEmailToken(db: IdentityDb, user: { id: string; email:
   return token;
 }
 
-/** Use a token once and mark the account's CURRENT email as confirmed. Run in a transaction. */
+/**
+ * Use a token once and mark the account's CURRENT email as confirmed. Run in a transaction.
+ *
+ * Someone else may have registered this address first, so this also signs out every session,
+ * including the current one. If the account has a password, it unlinks Google/Apple too.
+ */
 export async function consumeEmailToken(db: IdentityDb, userId: string, token: string): Promise<boolean> {
-  const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const [user] = await db
+    .select({ email: users.email, passwordHash: users.passwordHash })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
   if (!user) return false;
   const used = await db
     .delete(verificationTokens)
@@ -52,7 +62,9 @@ export async function consumeEmailToken(db: IdentityDb, userId: string, token: s
     .set({ emailVerified: new Date() })
     .where(and(eq(users.id, userId), eq(users.email, user.email)))
     .returning({ id: users.id });
-  return updated.length === 1;
+  if (updated.length !== 1) return false;
+  await revokeSessions(db, userId, { removeOAuth: Boolean(user.passwordHash) });
+  return true;
 }
 
 /**

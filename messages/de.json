@@ -3348,12 +3348,11 @@
       "requestBody": "Wir müssen bestätigen, dass diese E-Mail-Adresse dir gehört. Melde dich an und fordere dann einen Link an.",
       "confirmBody": "Klicke auf die Schaltfläche, um deine E-Mail-Adresse zu bestätigen.",
       "confirm": "E-Mail bestätigen",
-      "done": "Deine E-Mail-Adresse ist bestätigt.",
+      "done": "Deine E-Mail-Adresse ist bestätigt. Zu deiner Sicherheit wurdest du überall abgemeldet. Bitte melde dich erneut an.",
       "invalid": "Dieser Link ist ungültig, abgelaufen oder gehört zu einem anderen Konto. Du kannst einen neuen anfordern.",
       "signIn": "Melde dich bei dem Konto an, das du bestätigen möchtest, und versuche es erneut.",
       "signInCta": "Anmelden",
-      "failed": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
-      "continue": "Weiter"
+      "failed": "Etwas ist schiefgelaufen. Bitte versuche es erneut."
     }
   }
 }

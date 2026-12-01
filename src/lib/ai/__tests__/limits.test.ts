@@ -8,7 +8,9 @@ describe('aiLimits', () => {
     vi.stubEnv('AI_DAILY_LIMIT_PER_ACCOUNT', '');
     vi.stubEnv('AI_DAILY_LIMIT_APP', '');
     vi.stubEnv('AI_DAILY_LIMIT_NIGHTLY', '');
-    expect(aiLimits()).toEqual({ account: 5, app: 200, nightly: 200 });
+    vi.stubEnv('AI_DAILY_LIMIT_INDEX_PER_ACCOUNT', '');
+    vi.stubEnv('AI_DAILY_LIMIT_INDEX_APP', '');
+    expect(aiLimits()).toEqual({ account: 5, app: 200, nightly: 200, indexAccount: 50, indexApp: 1000 });
   });
   it('reads overrides, and 0 is a kill switch', () => {
     vi.stubEnv('AI_DAILY_LIMIT_PER_ACCOUNT', '10');

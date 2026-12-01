@@ -3348,12 +3348,11 @@
       "requestBody": "We need to confirm that this email address is yours. Sign in, then request a link.",
       "confirmBody": "Select the button to confirm your email address.",
       "confirm": "Confirm email",
-      "done": "Your email is confirmed.",
+      "done": "Your email is confirmed. For your security, you’ve been signed out everywhere. Please sign in again.",
       "invalid": "This link is invalid, has expired, or is for another account. You can request a new one.",
       "signIn": "Sign in to the account you’re confirming, then try again.",
       "signInCta": "Sign in",
-      "failed": "Something went wrong. Please try again.",
-      "continue": "Continue"
+      "failed": "Something went wrong. Please try again."
     }
   }
 }

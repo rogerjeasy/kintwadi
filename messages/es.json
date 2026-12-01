@@ -3348,12 +3348,11 @@
       "requestBody": "Necesitamos confirmar que este correo es tuyo. Inicia sesión y solicita un enlace.",
       "confirmBody": "Pulsa el botón para confirmar tu correo electrónico.",
       "confirm": "Confirmar correo",
-      "done": "Tu correo está confirmado.",
+      "done": "Tu correo está confirmado. Por seguridad, se ha cerrado la sesión en todos los dispositivos. Vuelve a iniciar sesión.",
       "invalid": "Este enlace no es válido, ha caducado o es de otra cuenta. Puedes solicitar uno nuevo.",
       "signIn": "Inicia sesión en la cuenta que quieres confirmar e inténtalo de nuevo.",
       "signInCta": "Iniciar sesión",
-      "failed": "Algo salió mal. Inténtalo de nuevo.",
-      "continue": "Continuar"
+      "failed": "Algo salió mal. Inténtalo de nuevo."
     }
   }
 }

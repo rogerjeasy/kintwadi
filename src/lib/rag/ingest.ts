@@ -19,6 +19,7 @@ import { documents, timelineEvent, auditLog } from '@/db/schema';
 import { getObjectBytes } from '@/lib/storage/s3';
 import { serverLog } from '@/lib/log';
 import { embedTexts } from './embeddings';
+import { reserveIndexing } from '@/lib/ai/quota';
 import { upsertChunks, deleteSource, type DbLike } from './pgvector';
 import { extractText, chunkText, isExtractable } from './chunk';
 import type { ChunkRow, IngestActor, RagSensitivity, RagSource, RagStore } from './types';
@@ -170,7 +171,9 @@ export async function indexDocumentRow(row: DocRow, store: RagStore): Promise<nu
 export async function ingestDocumentById(documentId: string, actor: IngestActor): Promise<void> {
   try {
     const row = await withUserContext(actor.userId, (tx) => selectDocument(tx, actor.circleId, documentId));
-    if (row) await indexDocumentRow(row, actorStore(actor));
+    // Files we can't read never reach Bedrock, so they don't count.
+    if (!row || !isExtractable(row.contentType, row.fileName)) return;
+    if (await reserveIndexing(actor.userId)) await indexDocumentRow(row, actorStore(actor));
   } catch (err) {
     serverLog('rag', 'ingestDocumentById', 'failure', { id: documentId, reason: (err as Error)?.name ?? 'error' });
   }
@@ -227,7 +230,7 @@ export async function ingestTimelineById(eventId: string, actor: IngestActor): P
         .limit(1);
       return r as TimelineRow | undefined;
     });
-    if (row) await indexTimelineRow(row, actorStore(actor));
+    if (row && (await reserveIndexing(actor.userId))) await indexTimelineRow(row, actorStore(actor));
   } catch (err) {
     serverLog('rag', 'ingestTimelineById', 'failure', { id: eventId, reason: (err as Error)?.name ?? 'error' });
   }

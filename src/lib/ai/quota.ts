@@ -5,7 +5,7 @@ import 'server-only';
 import { headers } from 'next/headers';
 import { withUserContext } from '@/db/rls';
 import { serverLog } from '@/lib/log';
-import { reserveInTx } from './reserve';
+import { reserveIndexingInTx, reserveInTx } from './reserve';
 import type { AiBlock } from './types';
 
 /**
@@ -23,4 +23,15 @@ export async function reserveAiCall(userId: string, feature: 'ask' | 'digest' | 
   if (block) serverLog('ai', 'reserve', 'failure', { actor: userId, feature, reason: block.reason });
   else serverLog('ai', 'reserve', 'success', { actor: userId, feature });
   return block;
+}
+
+/**
+ * Count one post or document before embedding it. False means skip indexing. Throws if the limit
+ * can't be checked, and the caller must then skip it too. Works inside `after()` in server actions.
+ */
+export async function reserveIndexing(userId: string): Promise<boolean> {
+  const forwardedFor = (await headers()).get('x-forwarded-for');
+  const allowed = await withUserContext(userId, (tx) => reserveIndexingInTx(tx, userId, forwardedFor));
+  if (!allowed) serverLog('ai', 'reserveIndexing', 'failure', { actor: userId, reason: 'index_limit' });
+  return allowed;
 }

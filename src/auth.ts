@@ -2,10 +2,12 @@
  * Auth.js (NextAuth v5) configuration.
  * - Drizzle adapter persists users/accounts in Aurora (same DB as the care record, so the
  *   signed-in `user.id` flows straight into `app.current_user_id` for Row-Level Security).
- * - JWT session strategy (required by the Credentials provider; no DB lookup per request).
+ * - JWT session strategy (required by the Credentials provider), plus one small DB lookup per
+ *   request so sessions can be revoked (src/lib/auth/session-version.ts).
  * - Providers are env-gated: each appears only when its credentials are configured, so the
  *   app runs with just email/password and lights up Google / Apple when keys are added.
  */
+import { cache } from 'react';
 import NextAuth, { type NextAuthConfig } from 'next-auth';
 import Google from 'next-auth/providers/google';
 import Apple from 'next-auth/providers/apple';
@@ -19,6 +21,7 @@ import { recordLoginEvent, recordLogoutEvent } from '@/db/audit';
 import { serverLog, maskEmail } from '@/lib/log';
 import { verifiedOAuthEmail } from '@/lib/auth/oauth-email';
 import { confirmEmailFromOAuth } from '@/lib/auth/email-ownership';
+import { applySessionVersion, readSessionVersion } from '@/lib/auth/session-version';
 
 // Defensive AUTH_URL normalization — runs at module load, before NextAuth reads the env.
 // Auth.js resolves callback/redirect URLs by passing AUTH_URL through `new URL()`. A value missing
@@ -115,13 +118,23 @@ providers.push(
   }),
 );
 
+// One lookup per server render, however many times auth() is called.
+const currentSessionVersion = cache((userId: string) => readSessionVersion(db, userId));
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: DrizzleAdapter(db, {
-    usersTable: users,
-    accountsTable: accounts,
-    sessionsTable: sessions,
-    verificationTokensTable: verificationTokens,
-  }),
+  adapter: {
+    ...DrizzleAdapter(db, {
+      usersTable: users,
+      accountsTable: accounts,
+      sessionsTable: sessions,
+      verificationTokensTable: verificationTokens,
+    }),
+    // 🔒 Turns off linking Google/Apple to an account that's already signed in (we don't offer it).
+    // With JWT sessions, Auth.js only uses getUser() for this. It decodes the cookie WITHOUT the
+    // jwt callback below, so a revoked session could otherwise link its own Google account and get
+    // a fresh sign-in. Signing in with Google or Apple doesn't need it.
+    getUser: async () => null,
+  },
   session: { strategy: 'jwt' },
   // Trust the deployment host (Vercel) when resolving callback URLs.
   trustHost: true,
@@ -141,6 +154,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
   },
   callbacks: {
+    // `user` is only set at sign-in. Returning null ends the session.
+    jwt({ token, user }) {
+      return applySessionVersion(token, user?.id, currentSessionVersion);
+    },
     session({ session, token }) {
       if (token.sub) {
         session.user.id = token.sub;

@@ -3348,12 +3348,11 @@
       "requestBody": "Nous devons confirmer que cette adresse e-mail vous appartient. Connectez-vous, puis demandez un lien.",
       "confirmBody": "Cliquez sur le bouton pour confirmer votre adresse e-mail.",
       "confirm": "Confirmer l’e-mail",
-      "done": "Votre e-mail est confirmé.",
+      "done": "Votre e-mail est confirmé. Par sécurité, vous avez été déconnecté de tous vos appareils. Veuillez vous reconnecter.",
       "invalid": "Ce lien est invalide, a expiré ou concerne un autre compte. Vous pouvez en demander un nouveau.",
       "signIn": "Connectez-vous au compte à confirmer, puis réessayez.",
       "signInCta": "Se connecter",
-      "failed": "Une erreur s’est produite. Veuillez réessayer.",
-      "continue": "Continuer"
+      "failed": "Une erreur s’est produite. Veuillez réessayer."
     }
   }
 }

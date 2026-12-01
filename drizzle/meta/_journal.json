@@ -372,6 +372,13 @@
       "when": 1796116110420,
       "tag": "0052_ai_usage_limits_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796118346714,
+      "tag": "0053_session_version",
+      "breakpoints": true
     }
   ]
 }

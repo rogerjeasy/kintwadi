@@ -3348,12 +3348,11 @@
       "requestBody": "Dobbiamo confermare che questo indirizzo email sia tuo. Accedi, poi richiedi un link.",
       "confirmBody": "Premi il pulsante per confermare il tuo indirizzo email.",
       "confirm": "Conferma email",
-      "done": "La tua email è confermata.",
+      "done": "La tua email è confermata. Per sicurezza, l’accesso è stato chiuso su tutti i dispositivi. Accedi di nuovo.",
       "invalid": "Questo link non è valido, è scaduto o riguarda un altro account. Puoi richiederne uno nuovo.",
       "signIn": "Accedi all’account da confermare, poi riprova.",
       "signInCta": "Accedi",
-      "failed": "Qualcosa è andato storto. Riprova.",
-      "continue": "Continua"
+      "failed": "Qualcosa è andato storto. Riprova."
     }
   }
 }
