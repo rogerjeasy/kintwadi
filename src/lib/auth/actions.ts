@@ -6,14 +6,14 @@
  * social sign-in which redirects. Identity tables have no RLS, so these use the base `db`.
  */
 import { z } from 'zod';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { AuthError } from 'next-auth';
 import { redirect } from 'next/navigation';
 import { db } from '@/db';
 import { users, passwordResetTokens } from '@/db/schema';
 import { hashPassword } from '@/lib/password';
-import { randomToken, hashToken } from '@/lib/auth/tokens';
-import { revokeSessions } from '@/lib/auth/session-version';
+import { hashToken } from '@/lib/auth/tokens';
+import { completePasswordReset, issuePasswordReset } from '@/lib/auth/account-access';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { signIn, signOut, authProviders, auth } from '@/auth';
 import { isPlatformAdminEmail } from '@/lib/admin/access';
@@ -57,8 +57,6 @@ export async function signOutAction(): Promise<void> {
   serverLog('auth', 'signOut', 'success');
   redirect('/');
 }
-
-const RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 const passwordRule = z
   .string()
@@ -201,13 +199,9 @@ export async function requestPasswordReset(formData: FormData): Promise<ActionRe
     .limit(1);
 
   // Respond identically whether or not the account exists — no account enumeration.
-  if (user) {
-    const token = randomToken();
-    await db.insert(passwordResetTokens).values({
-      userId: user.id,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + RESET_TTL_MS),
-    });
+  // The token is null if the account's email changed after the lookup above.
+  const token = user ? await db.transaction((tx) => issuePasswordReset(tx, user.id, user.email)) : null;
+  if (user && token) {
     const resetUrl = `${origin}/reset-password?token=${token}&uid=${user.id}`;
     try {
       await sendPasswordResetEmail(user.email, resetUrl);
@@ -254,28 +248,10 @@ export async function resetPassword(formData: FormData): Promise<ActionResult> {
   }
 
   const passwordHash = await hashPassword(password);
-  const done = await db.transaction(async (tx) => {
-    // Claim the token inside the transaction, so it can't be used twice at the same time.
-    const claimed = await tx
-      .update(passwordResetTokens)
-      .set({ usedAt: new Date() })
-      .where(and(eq(passwordResetTokens.id, row.id), isNull(passwordResetTokens.usedAt)))
-      .returning({ id: passwordResetTokens.id });
-    if (claimed.length === 0) return false;
-    const [before] = await tx
-      .select({ passwordHash: users.passwordHash, emailVerified: users.emailVerified })
-      .from(users)
-      .where(eq(users.id, uid))
-      .limit(1);
-    await tx.update(users).set({ passwordHash }).where(eq(users.id, uid));
-    // Whoever had access before must lose it: end every session, cancel other reset links and, if
-    // this password account was never confirmed, unlink Google/Apple.
-    await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, uid));
-    await revokeSessions(tx, uid, { removeOAuth: Boolean(before?.passwordHash) && !before?.emailVerified });
-    return true;
-  });
+  // The check above only avoids needless hashing. This one decides, with the account locked.
+  const done = await db.transaction((tx) => completePasswordReset(tx, uid, hashToken(token), passwordHash));
   if (!done) {
-    serverLog('auth', 'resetPassword', 'failure', { actor: uid, reason: 'token_already_used' });
+    serverLog('auth', 'resetPassword', 'failure', { actor: uid, reason: 'token_no_longer_valid' });
     return { ok: false, error: 'This reset link is invalid or has expired. Please request a new one.' };
   }
   serverLog('auth', 'resetPassword', 'success', { actor: uid });

@@ -7,8 +7,8 @@
  * they should have been revoked.
  */
 import 'server-only';
-import { eq, sql } from 'drizzle-orm';
-import { accounts, users } from '@/db/schema';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { accounts, membership, pushSubscription, users } from '@/db/schema';
 import type { Tx } from '@/db/rls';
 
 type Token = { sub?: string; sv?: unknown };
@@ -45,12 +45,16 @@ export async function readSessionVersion(db: Pick<Tx, 'select'>, userId: string)
 }
 
 /**
- * Sign the account out everywhere. `removeOAuth` also unlinks Google/Apple, because someone who
+ * Sign the account out everywhere, and stop push notifications on every device: they can contain
+ * care details, and don't need a session. Always pass a transaction, because the RLS context below
+ * only lasts until it ends.
+ *
+ * `removeOAuth` also unlinks Google/Apple, because someone who
  * controlled the account before its owner did could have linked their own. Only use it when the
  * account has a password, or its owner could lose their only way to sign in.
  */
 export async function revokeSessions(
-  db: Pick<Tx, 'update' | 'delete'>,
+  db: Pick<Tx, 'select' | 'update' | 'delete' | 'execute'>,
   userId: string,
   opts: { removeOAuth: boolean },
 ): Promise<void> {
@@ -59,4 +63,14 @@ export async function revokeSessions(
     .set({ sessionVersion: sql`${users.sessionVersion} + 1` })
     .where(eq(users.id, userId));
   if (opts.removeOAuth) await db.delete(accounts).where(eq(accounts.userId, userId));
+
+  // RLS lets the app role delete only the current user's subscriptions, so set that user first. The
+  // admin connection bypasses RLS, so the delete must be limited to this user as well.
+  await db.execute(sql`select set_config('app.current_user_id', ${userId}, true)`);
+  await db.delete(pushSubscription).where(
+    inArray(
+      pushSubscription.membershipId,
+      db.select({ id: membership.id }).from(membership).where(eq(membership.userId, userId)),
+    ),
+  );
 }
