@@ -2,6 +2,15 @@
 
 All AWS resources for the project, codified and **tuned for the lowest possible cost**. One command to create everything, one command (`terraform destroy`) to drop the bill to **$0**.
 
+> ⚠️ **Already deployed? Use the ORIGINAL Terraform state.** State is stored locally and never
+> committed. If you run `terraform apply` without it, Terraform thinks nothing exists and tries to
+> create a **second** database, bucket and IAM user. Before applying, check that
+> `terraform state list` shows your resources (including `aws_rds_cluster.this`). Then run
+> `terraform plan -out=tfplan` and stop if it creates, replaces or destroys anything in
+> `database.tf`, `network.tf` or `storage.tf`. For this update, expect changes only to the app's
+> IAM policy and the budget, plus four new resources (a deny policy, a budget role and its policy,
+> and a budget action). Apply exactly what you reviewed with `terraform apply tfplan`.
+
 ## What this creates
 
 | Resource | Why | Cost posture |
@@ -11,7 +20,7 @@ All AWS resources for the project, codified and **tuned for the lowest possible 
 | **S3 bucket** (`storage.tf`) | Documents vault + photos | Private, pay-per-use (~$0), lifecycle to drop incomplete uploads |
 | **App IAM user + policy** (`iam.tf`) | App credentials for Bedrock + S3 + SNS | Free (IAM); Bedrock/S3 pay-per-use |
 | **SNS topic** (`messaging.tf`) | Incident escalations | Free to create; fractions of a cent per message |
-| **Budget alert** (`budget.tf`) | Cost guardrail | Free; emails you at 50% / 90% / forecasted 100% |
+| **Budget alert** (`budget.tf`) | Cost guardrail | Emails at 50% / 90% / forecasted 100%; **blocks Bedrock for the app at 100%** (billing data can lag by hours) |
 
 Everything is tagged `Project=carecircle` so you can find/delete it all easily.
 
@@ -67,7 +76,14 @@ Amazon Bedrock requires a one-time, account-level approval to use Claude (it's n
 - **min_acu = 0** means the DB **auto-pauses to ~$0 when idle** (first query after a pause wakes it in ~10–15s — fine for a demo).
 - When you're not actively building, you can **`terraform destroy`** to drop everything to **$0**, then `terraform apply` + `npm run db:migrate && npm run db:seed` to recreate in minutes. (You lose data, which is fine — the seed recreates the demo circle.)
 - Keep the cluster **up during judging (Jun 30–Jul 24)** — at min 0 ACU it costs almost nothing while idle.
-- The **budget alert** emails you well before the $100 credit is at risk.
+- The **budget** measures usage *before* credits, so it notices when credits are being used up. At
+  100%, it automatically blocks Bedrock for the app's IAM user and every role in `app_role_names`.
+  Billing data can be hours behind, so this is a backstop, not a hard cap. To turn Bedrock back on,
+  reverse the action in **Billing → Budgets**, after finding out what used the budget.
+- **Vercel OIDC role:** Terraform doesn't create this role. Add its name to `app_role_names`, and
+  limit its own Bedrock policy to the same models as `iam.tf`.
+- **Never sell or share AWS credits, keys or account access.** Anyone with AWS access skips the
+  app's limits. If a key leaks, deactivate it in IAM straight away and check CloudTrail.
 
 ## Tear down (after the hackathon)
 

@@ -21,6 +21,7 @@ import {
   Pencil,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   UserCog,
   UserX,
@@ -50,6 +51,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -61,6 +63,7 @@ import { EmptyState } from "@/components/admin/sections";
 import {
   adminDeleteUser,
   adminRemoveMembership,
+  adminSetAiUnlock,
   adminSetMembership,
   adminUpdateUser,
 } from "@/lib/admin/user-actions";
@@ -466,6 +469,39 @@ function ManageUserDialog({ user, onClose }: { user: PlatformUser | null; onClos
                     Save changes
                   </Button>
                 </form>
+
+                {/* Daily AI limit */}
+                <div className="space-y-3">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold">
+                    <Sparkles className="h-4 w-4 text-primary" aria-hidden />
+                    AI usage
+                  </h3>
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-3">
+                    <div className="min-w-0">
+                      <Label htmlFor="admin-user-ai-unlock">Remove daily AI limit</Label>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {user.isDemo
+                          ? "Demo accounts are shared publicly, so their limit can’t be removed."
+                          : "Also skips email confirmation. The app-wide daily limit still applies."}
+                      </p>
+                    </div>
+                    <Switch
+                      id="admin-user-ai-unlock"
+                      checked={user.aiUnlocked}
+                      disabled={pending || (user.isDemo && !user.aiUnlocked)}
+                      onCheckedChange={(unlocked) => {
+                        const fd = new FormData();
+                        fd.set("userId", user.id);
+                        fd.set("unlocked", String(unlocked));
+                        run(
+                          () => adminSetAiUnlock(fd),
+                          unlocked ? "Daily AI limit removed." : "Daily AI limit restored.",
+                          "ai-unlock",
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
 
                 {/* Memberships */}
                 <div className="space-y-3">

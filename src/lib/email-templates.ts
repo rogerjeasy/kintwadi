@@ -200,6 +200,34 @@ export function passwordResetEmail(params: { resetUrl: string }): EmailContent {
   return { subject, html: baseLayout({ title: subject, preheader: 'Reset your Kintwadi password — this link expires in 1 hour.', contentHtml: content }), text };
 }
 
+/** "Confirm your email" — proves the account owner controls the address. */
+export function emailVerificationEmail(params: { verifyUrl: string }): EmailContent {
+  const { verifyUrl } = params;
+  const subject = 'Confirm your Kintwadi email';
+  const content =
+    heading('Confirm your email') +
+    paragraph('Confirm this email address for your Kintwadi account. Open the link in the browser where you’re signed in.') +
+    button(verifyUrl, 'Confirm email') +
+    paragraph(`<span style="color:${BRAND.muted};font-size:13px;">This link expires in 24 hours.</span>`) +
+    paragraph(
+      `<span style="color:${BRAND.muted};font-size:13px;">If you didn't ask for this, you can safely ignore this email.</span>`,
+    ) +
+    fallbackLink(verifyUrl);
+
+  const text = [
+    'Confirm your Kintwadi email',
+    '',
+    'Open this link in the browser where you’re signed in (it expires in 24 hours):',
+    verifyUrl,
+    '',
+    "If you didn't ask for this, you can safely ignore this email.",
+    '',
+    '— Kintwadi',
+  ].join('\n');
+
+  return { subject, html: baseLayout({ title: subject, preheader: 'Confirm your email address. This link expires in 24 hours.', contentHtml: content }), text };
+}
+
 /** "You're invited to a care circle" — the onboarding invitation. */
 export function invitationEmail(params: {
   inviteUrl: string;

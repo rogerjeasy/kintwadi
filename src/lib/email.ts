@@ -16,6 +16,7 @@
 import 'server-only';
 import {
   passwordResetEmail,
+  emailVerificationEmail,
   invitationEmail,
   welcomeEmail,
   joinedCircleEmail,
@@ -27,12 +28,18 @@ import {
 } from '@/lib/email-templates';
 import { serverLog, maskEmail } from '@/lib/log';
 import { classifyEmailDeliverability, type UndeliverableReason } from '@/lib/email-address';
+import {
+  DEFAULT_EMAIL_FROM,
+  hasAwsCredentials,
+  hasSmtpConfig,
+  resolveEmailProvider,
+  type EmailProvider,
+} from './email-provider';
 import type { Digest } from '@/components/digest/types';
 
-const FROM = process.env.EMAIL_FROM ?? 'Kintwadi <onboarding@resend.dev>';
+const FROM = process.env.EMAIL_FROM || DEFAULT_EMAIL_FROM;
 
 type Email = { to: string; subject: string; html: string; text: string };
-type EmailProvider = 'ses' | 'smtp' | 'resend' | 'console';
 
 /**
  * Outcome of a send. `delivered: false` is NOT an error — it means we deliberately skipped a send to
@@ -43,41 +50,6 @@ type EmailProvider = 'ses' | 'smtp' | 'resend' | 'console';
 export type DeliveryResult =
   | { delivered: true; provider: EmailProvider }
   | { delivered: false; reason: UndeliverableReason };
-
-/** True when the SDK's default credential chain has something to work with (key, role, or profile). */
-function hasAwsCredentials(): boolean {
-  return (
-    Boolean(process.env.AWS_REGION) &&
-    Boolean(
-      process.env.AWS_ACCESS_KEY_ID ||
-        process.env.AWS_ROLE_ARN ||
-        process.env.AWS_WEB_IDENTITY_TOKEN_FILE ||
-        process.env.AWS_PROFILE,
-    )
-  );
-}
-
-/** True when an SMTP server is fully configured (host + credentials). */
-function hasSmtpConfig(): boolean {
-  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-}
-
-/** Decide which email backend to use for this send. Explicit env wins; otherwise auto-detect. */
-function resolveProvider(): EmailProvider {
-  const explicit = process.env.EMAIL_PROVIDER?.trim().toLowerCase();
-  if (explicit === 'ses' || explicit === 'smtp' || explicit === 'resend' || explicit === 'console') {
-    return explicit;
-  }
-
-  // Auto: SMTP first (most explicit — the user set SMTP_* on purpose), then SES, then Resend.
-  // A `@resend.dev` sender is Resend's sandbox address, never a verified SES identity, so we
-  // don't mistakenly route those to SES.
-  const fromIsResendSandbox = /@resend\.dev>?\s*$/i.test(FROM);
-  if (hasSmtpConfig()) return 'smtp';
-  if (hasAwsCredentials() && process.env.EMAIL_FROM && !fromIsResendSandbox) return 'ses';
-  if (process.env.RESEND_API_KEY) return 'resend';
-  return 'console';
-}
 
 let _ses: import('@aws-sdk/client-sesv2').SESv2Client | null = null;
 async function sesClient() {
@@ -127,7 +99,7 @@ async function smtpTransport() {
 }
 
 async function deliverViaSmtp(email: Email): Promise<void> {
-  if (!hasSmtpConfig()) {
+  if (!hasSmtpConfig(process.env)) {
     throw new Error('SMTP selected but SMTP_HOST / SMTP_USER / SMTP_PASS are not all set');
   }
   const transport = await smtpTransport();
@@ -169,12 +141,15 @@ async function deliver(email: Email): Promise<DeliveryResult> {
     return { delivered: false, reason: verdict.reason };
   }
 
-  const provider = resolveProvider();
+  const provider = resolveEmailProvider(process.env, FROM);
   try {
     if (provider === 'ses') await deliverViaSes(email);
     else if (provider === 'smtp') await deliverViaSmtp(email);
     else if (provider === 'resend') await deliverViaResend(email);
-    else {
+    else if (process.env.NODE_ENV === 'production') {
+      // Never report success without sending, and never log the body: it can hold a private link.
+      throw new Error('No email service is configured');
+    } else {
       // console fallback: surface enough to continue the flow by hand in local dev.
       console.warn(
         `\n[email] no provider configured (EMAIL_PROVIDER=console) — not actually sending.\n` +
@@ -197,6 +172,12 @@ async function deliver(email: Email): Promise<DeliveryResult> {
 /** Send the "reset your password" email containing the one-time link. */
 export async function sendPasswordResetEmail(to: string, resetUrl: string): Promise<DeliveryResult> {
   const { subject, html, text } = passwordResetEmail({ resetUrl });
+  return deliver({ to, subject, html, text });
+}
+
+/** Send the "confirm your email" link. */
+export async function sendEmailVerificationEmail(to: string, verifyUrl: string): Promise<DeliveryResult> {
+  const { subject, html, text } = emailVerificationEmail({ verifyUrl });
   return deliver({ to, subject, html, text });
 }
 
@@ -327,7 +308,7 @@ export async function sendSms(params: { phone: string; message: string }): Promi
     serverLog('escalation', 'sms', 'failure', { reason: 'bad_number' });
     return false;
   }
-  if (!hasAwsCredentials()) {
+  if (!hasAwsCredentials(process.env)) {
     console.warn(`\n[escalation] SNS SMS not configured — not actually texting.\n  message: ${params.message}\n`);
     serverLog('escalation', 'sms', 'failure', { reason: 'not_configured' });
     return false;
@@ -371,7 +352,7 @@ export async function sendEscalation(params: {
   const topicArn = process.env.SNS_ESCALATIONS_TOPIC_ARN;
   const { subject, message, attributes } = params;
 
-  if (!topicArn || !hasAwsCredentials()) {
+  if (!topicArn || !hasAwsCredentials(process.env)) {
     console.warn(
       `\n[escalation] SNS not configured — not actually sending.\n` +
         `  subject: ${subject}\n  message: ${message}\n`,

@@ -25,7 +25,17 @@ import { revalidatePath } from 'next/cache';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { requirePlatformAdmin } from '@/db/dal';
 import { getPlatformDb } from '@/db/admin-db';
-import { auditLog, careCircle, membership, roleEnum, users, type auditActionEnum } from '@/db/schema';
+import {
+  aiUsageUnlock,
+  auditLog,
+  careCircle,
+  membership,
+  passwordResetTokens,
+  roleEnum,
+  users,
+  type auditActionEnum,
+} from '@/db/schema';
+import { isDemoAccountEmail } from '@/lib/ai/identity';
 import { deleteCirclePrefix } from '@/lib/storage/s3';
 import { serverLog, maskEmail } from '@/lib/log';
 import { dbRoleLabel } from '@/lib/circle/roles';
@@ -45,7 +55,7 @@ type AuditAction = (typeof auditActionEnum.enumValues)[number];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Our own control-flow errors, safe to log/branch on. Anything else logs its name only. */
-const KNOWN_FAILURES = new Set(['last_owner', 'staff_target', 'not_found']);
+const KNOWN_FAILURES = new Set(['last_owner', 'staff_target', 'demo_target', 'not_found']);
 
 function failureCode(err: unknown): string {
   const msg = (err as Error)?.message;
@@ -148,7 +158,13 @@ export async function adminUpdateUser(formData: FormData): Promise<AdminActionRe
     if (taken) return { ok: false, error: 'That email address is already in use.' };
 
     await db.transaction(async (tx) => {
-      await tx.update(users).set({ name, email }).where(eq(users.id, userId));
+      // A new address hasn't been confirmed, and reset links sent to the old one must stop working.
+      const emailChanged = target.email.toLowerCase() !== email;
+      await tx
+        .update(users)
+        .set({ name, email, ...(emailChanged ? { emailVerified: null } : {}) })
+        .where(eq(users.id, userId));
+      if (emailChanged) await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
       const circles = await tx
         .select({ circleId: membership.circleId })
         .from(membership)
@@ -169,6 +185,77 @@ export async function adminUpdateUser(formData: FormData): Promise<AdminActionRe
     return { ok: true };
   } catch (err) {
     serverLog('admin', 'updateUser', 'failure', { actor: admin.id, reason: (err as Error)?.name ?? 'error' });
+    return { ok: false, error: GENERIC_ERROR };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Unlock / restore an account's daily AI limit
+// ---------------------------------------------------------------------------
+
+const aiUnlockSchema = z.object({
+  userId: z.string().min(1).max(64),
+  unlocked: z.enum(['true', 'false']),
+});
+
+/** Lift or restore the per-account AI limit. The app-wide limit always applies. */
+export async function adminSetAiUnlock(formData: FormData): Promise<AdminActionResult> {
+  const admin = await requirePlatformAdmin();
+  serverLog('admin', 'setAiUnlock', 'start', { actor: admin.id });
+
+  const parsed = aiUnlockSchema.safeParse({
+    userId: formData.get('userId'),
+    unlocked: formData.get('unlocked'),
+  });
+  if (!parsed.success) {
+    serverLog('admin', 'setAiUnlock', 'failure', { actor: admin.id, reason: 'invalid_input' });
+    return { ok: false, error: GENERIC_ERROR };
+  }
+  const { userId } = parsed.data;
+  const unlocked = parsed.data.unlocked === 'true';
+
+  try {
+    await getPlatformDb().transaction(async (tx) => {
+      const [target] = await tx
+        .select({ id: users.id, email: users.email })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      if (!target) throw new Error('not_found');
+      // Demo logins are public, so unlocking one would unlock it for everybody.
+      if (unlocked && isDemoAccountEmail(target.email)) throw new Error('demo_target');
+
+      if (unlocked) {
+        await tx.insert(aiUsageUnlock).values({ userId, grantedBy: admin.id! }).onConflictDoNothing();
+      } else {
+        await tx.delete(aiUsageUnlock).where(eq(aiUsageUnlock.userId, userId));
+      }
+      const circles = await tx
+        .select({ circleId: membership.circleId })
+        .from(membership)
+        .where(and(eq(membership.userId, userId), isNull(membership.deletedAt)));
+      for (const c of circles) {
+        await recordAdminAudit(tx, admin.id!, {
+          circleId: c.circleId,
+          action: 'update',
+          entityType: 'user',
+          entityId: userId,
+          summary: unlocked
+            ? 'Platform admin removed a member’s daily AI limit'
+            : 'Platform admin restored a member’s daily AI limit',
+        });
+      }
+    });
+    serverLog('admin', 'setAiUnlock', 'success', { actor: admin.id, target: userId, unlocked });
+    revalidatePath('/admin/users');
+    return { ok: true };
+  } catch (err) {
+    const code = failureCode(err);
+    serverLog('admin', 'setAiUnlock', 'failure', { actor: admin.id, target: userId, reason: code });
+    if (code === 'not_found') return { ok: false, error: 'User not found.' };
+    if (code === 'demo_target') {
+      return { ok: false, error: 'Demo accounts are shared publicly, so their AI limit can’t be removed.' };
+    }
     return { ok: false, error: GENERIC_ERROR };
   }
 }

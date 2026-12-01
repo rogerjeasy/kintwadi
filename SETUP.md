@@ -146,7 +146,8 @@ STS credentials when `AWS_ROLE_ARN` is set (and falls back to the standard chain
 3. **Create a role** trusting that provider, with a condition pinning `sub` to this project, e.g.
    `"oidc.vercel.com/<team-slug>:sub": "owner:<team-slug>:project:kintwadi:environment:production"`.
    Attach least-privilege policies only: `bedrock:InvokeModel` (Titan + the Claude inference
-   profile), S3 read/write on the uploads bucket, `ses:SendEmail`, `sns:Publish`.
+   profile, scoped like `infra/iam.tf`; never `Resource: "*"`), S3 read/write on the uploads bucket, `ses:SendEmail`, `sns:Publish`.
+   Add the role's name to `app_role_names` in `infra/terraform.tfvars`, so the budget stop covers it.
 4. **Vercel env:** set `AWS_ROLE_ARN` to the role's ARN — and delete
    `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` from the project.
 

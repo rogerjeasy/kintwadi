@@ -25,11 +25,13 @@ import { getCareContext } from './retrieval';
 import { retrieveVectorContext } from '@/lib/rag/retrieval';
 import { getConversation } from './conversations';
 import { askClaude, isBedrockConfigured } from './bedrock';
+import { reserveAiCall } from '@/lib/ai/quota';
+import { AI_BLOCKED_ERROR, type AiBlock } from '@/lib/ai/types';
 import type { ConversationDetail, SourceRef } from '@/components/ask/types';
 
 export type AskResult =
   | { ok: true; answer: string; sources: SourceRef[]; conversationId: string; title: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; block?: AiBlock };
 
 const GENERIC_ERROR = 'Something went wrong. Please try again.';
 
@@ -148,6 +150,13 @@ export async function askKintwadi(question: string, conversationId?: string | nu
   }
 
   try {
+    // Daily limit first: the question embedding below is already a Bedrock call.
+    const block = await reserveAiCall(ctx.userId, 'ask');
+    if (block) {
+      serverLog('ask', 'askKintwadi', 'failure', { actor: ctx.userId, reason: block.reason });
+      return { ok: false, error: AI_BLOCKED_ERROR, block };
+    }
+
     // 1) History (for follow-up coherence) + retrieval (structured snapshot + vector chunks).
     const history = convId ? await recentHistory(convId, ctx.circleId, ctx.userId) : '';
     const structured = await getCareContext(ctx.circleId);

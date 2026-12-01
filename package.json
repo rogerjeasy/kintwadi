@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:vercel": "tsx src/db/vercel-build.ts",
     "start": "next start",
     "lint": "eslint",
     "type-check": "tsc --noEmit",

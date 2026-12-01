@@ -3316,5 +3316,44 @@
         "body": "Si vous pensez que des informations de santé ont pu être traitées de manière inappropriée, contactez <a>privacy@kintwadi.app</a> et nous enquêterons."
       }
     }
+  },
+  "aiLimit": {
+    "account_limit": {
+      "title": "Vous avez atteint la limite d’IA du jour",
+      "body": "Chaque compte dispose de {limit} requêtes d’IA par jour, partagées entre les questions, les résumés et les traductions. Réinitialisation : {time}."
+    },
+    "demo_limit": {
+      "title": "Vous avez atteint la limite de démo du jour",
+      "body": "La démo autorise {limit} requêtes d’IA par jour et par réseau. Réinitialisation : {time}. Le reste de la démo fonctionne toujours."
+    },
+    "app_limit": {
+      "title": "Kintwadi a atteint sa limite d’IA du jour",
+      "body": "Toutes les requêtes d’IA disponibles dans l’application ont été utilisées aujourd’hui. Réinitialisation : {time}. Tout le reste fonctionne toujours."
+    },
+    "verify_email": {
+      "title": "Confirmez votre e-mail pour utiliser l’IA",
+      "body": "Avant d’utiliser les fonctions d’IA, veuillez confirmer votre adresse e-mail. Nous vous enverrons un lien."
+    },
+    "contactUnlock": "Pour augmenter votre utilisation et supprimer la limite, contactez <email></email>.",
+    "contactQuestion": "Des questions ? Contactez <email></email>.",
+    "emailCta": "Demander le déblocage",
+    "mailSubject": "Débloquer mon utilisation de l’IA Kintwadi",
+    "close": "Fermer",
+    "sendLink": "Envoyer le lien de confirmation",
+    "sent": "Lien envoyé. Vérifiez votre boîte de réception et vos spams, puis ouvrez-le dans ce navigateur.",
+    "tooMany": "Vous avez demandé trop de liens aujourd’hui. Réessayez demain ou contactez {email}.",
+    "failed": "Impossible d’envoyer le lien. Réessayez ou contactez {email}.",
+    "verify": {
+      "title": "Confirmez votre e-mail",
+      "requestBody": "Nous devons confirmer que cette adresse e-mail vous appartient. Connectez-vous, puis demandez un lien.",
+      "confirmBody": "Cliquez sur le bouton pour confirmer votre adresse e-mail.",
+      "confirm": "Confirmer l’e-mail",
+      "done": "Votre e-mail est confirmé.",
+      "invalid": "Ce lien est invalide, a expiré ou concerne un autre compte. Vous pouvez en demander un nouveau.",
+      "signIn": "Connectez-vous au compte à confirmer, puis réessayez.",
+      "signInCta": "Se connecter",
+      "failed": "Une erreur s’est produite. Veuillez réessayer.",
+      "continue": "Continuer"
+    }
   }
 }

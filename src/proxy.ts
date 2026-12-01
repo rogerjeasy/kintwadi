@@ -19,6 +19,7 @@ const PUBLIC_ROUTES = new Set([
   '/sign-up',
   '/forgot-password',
   '/reset-password',
+  '/verify-email', // the emailed link may open signed out; its server actions check the session
   '/pricing',
   '/how-it-works',
   '/style-guide',

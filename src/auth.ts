@@ -17,6 +17,8 @@ import { users, accounts, sessions, verificationTokens } from '@/db/schema';
 import { verifyPassword } from '@/lib/password';
 import { recordLoginEvent, recordLogoutEvent } from '@/db/audit';
 import { serverLog, maskEmail } from '@/lib/log';
+import { verifiedOAuthEmail } from '@/lib/auth/oauth-email';
+import { confirmEmailFromOAuth } from '@/lib/auth/email-ownership';
 
 // Defensive AUTH_URL normalization — runs at module load, before NextAuth reads the env.
 // Auth.js resolves callback/redirect URLs by passing AUTH_URL through `new URL()`. A value missing
@@ -148,8 +150,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
   events: {
     // Append-only audit of every successful sign-in (credentials, Google, Apple).
-    async signIn({ user, account }) {
+    async signIn({ user, account, profile }) {
       if (user?.id) {
+        // Google/Apple already verified the address, so don't ask for it to be confirmed again.
+        const verifiedEmail = verifiedOAuthEmail(account?.provider, profile);
+        if (verifiedEmail) {
+          try {
+            await confirmEmailFromOAuth(db, user.id, verifiedEmail);
+          } catch (err) {
+            // Never block sign-in: the user can still confirm by email.
+            serverLog('auth', 'confirmEmailFromOAuth', 'failure', { actor: user.id, reason: (err as Error)?.name ?? 'error' });
+          }
+        }
         await recordLoginEvent(user.id, account?.provider);
       }
     },

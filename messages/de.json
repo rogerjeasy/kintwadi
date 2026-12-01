@@ -3316,5 +3316,44 @@
         "body": "Wenn Sie glauben, dass Gesundheitsinformationen unsachgemäß behandelt wurden, kontaktieren Sie <a>privacy@kintwadi.app</a>, und wir gehen der Sache nach."
       }
     }
+  },
+  "aiLimit": {
+    "account_limit": {
+      "title": "Du hast das heutige KI-Limit erreicht",
+      "body": "Jedes Konto hat {limit} KI-Anfragen pro Tag für Fragen, Zusammenfassungen und Übersetzungen. Zurücksetzung: {time}."
+    },
+    "demo_limit": {
+      "title": "Du hast das heutige Demo-Limit erreicht",
+      "body": "Die Demo erlaubt {limit} KI-Anfragen pro Tag und Netzwerk. Zurücksetzung: {time}. Der Rest der Demo funktioniert weiterhin."
+    },
+    "app_limit": {
+      "title": "Kintwadi hat das heutige KI-Limit erreicht",
+      "body": "Alle heute in der App verfügbaren KI-Anfragen wurden verbraucht. Zurücksetzung: {time}. Alles andere funktioniert weiterhin."
+    },
+    "verify_email": {
+      "title": "Bestätige deine E-Mail-Adresse, um KI zu nutzen",
+      "body": "Bitte bestätige deine E-Mail-Adresse, bevor du KI-Funktionen nutzt. Wir senden dir einen Link."
+    },
+    "contactUnlock": "Um mehr Nutzung freizuschalten und das Limit aufheben zu lassen, schreibe an <email></email>.",
+    "contactQuestion": "Fragen? Schreibe an <email></email>.",
+    "emailCta": "Freischaltung anfragen",
+    "mailSubject": "Meine KI-Nutzung bei Kintwadi freischalten",
+    "close": "Schließen",
+    "sendLink": "Bestätigungslink senden",
+    "sent": "Link gesendet. Prüfe deinen Posteingang und Spam-Ordner und öffne ihn in diesem Browser.",
+    "tooMany": "Du hast heute zu viele Links angefordert. Versuche es morgen erneut oder schreibe an {email}.",
+    "failed": "Der Link konnte nicht gesendet werden. Versuche es erneut oder schreibe an {email}.",
+    "verify": {
+      "title": "E-Mail-Adresse bestätigen",
+      "requestBody": "Wir müssen bestätigen, dass diese E-Mail-Adresse dir gehört. Melde dich an und fordere dann einen Link an.",
+      "confirmBody": "Klicke auf die Schaltfläche, um deine E-Mail-Adresse zu bestätigen.",
+      "confirm": "E-Mail bestätigen",
+      "done": "Deine E-Mail-Adresse ist bestätigt.",
+      "invalid": "Dieser Link ist ungültig, abgelaufen oder gehört zu einem anderen Konto. Du kannst einen neuen anfordern.",
+      "signIn": "Melde dich bei dem Konto an, das du bestätigen möchtest, und versuche es erneut.",
+      "signInCta": "Anmelden",
+      "failed": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+      "continue": "Weiter"
+    }
   }
 }

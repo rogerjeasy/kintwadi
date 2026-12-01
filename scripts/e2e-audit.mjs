@@ -29,7 +29,10 @@ const PERSONAS = [
   { email: "rosa@kintwadi.demo", name: "rosa-readonly", pages: ["/dashboard", "/timeline", "/medications", "/documents", "/ask"] },
   { email: "chen@kintwadi.demo", name: "chen-clinician", pages: ["/dashboard", "/health", "/medications"] },
   { email: "paolo@kintwadi.demo", name: "paolo-remote", pages: ["/dashboard", "/digest", "/tasks"] },
-  { email: "admin@kintwadi.demo", name: "platform-admin", pages: ADMIN_PAGES },
+  // Demo accounts can't be platform admins. To audit /admin, use your own confirmed admin account.
+  ...(process.env.E2E_ADMIN_EMAIL
+    ? [{ email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_ADMIN_PASSWORD, name: "platform-admin", pages: ADMIN_PAGES }]
+    : []),
 ];
 
 const results = [];
@@ -62,11 +65,11 @@ async function visit(page, persona, url) {
   console.log(`${flag} [${persona}] ${url} -> ${entry.status} ${entry.notes.join("; ")}`);
 }
 
-async function signIn(context, email) {
+async function signIn(context, email, password = PASSWORD) {
   const page = await context.newPage();
   await page.goto(BASE + "/sign-in", { waitUntil: "load", timeout: 45000 });
   await page.fill("#email", email);
-  await page.fill("#password", PASSWORD);
+  await page.fill("#password", password);
   await Promise.all([
     page.waitForURL((u) => !u.pathname.startsWith("/sign-in"), { timeout: 45000 }),
     page.click('button[type="submit"]'),
@@ -95,7 +98,7 @@ const browser = await chromium.launch();
 for (const p of PERSONAS) {
   const context = await browser.newContext({ viewport: { width: 1380, height: 900 } });
   try {
-    const page = await signIn(context, p.email);
+    const page = await signIn(context, p.email, p.password);
     console.log(`-- signed in as ${p.email} (landed on ${page.url().replace(BASE, "")})`);
     for (const url of p.pages) await visit(page, p.name, url);
   } catch (e) {

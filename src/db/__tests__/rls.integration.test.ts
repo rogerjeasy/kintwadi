@@ -20,11 +20,21 @@
  *        • caregiver      sees `standard` + `sensitive`, never `restricted`
  *        • family/owner   see all three
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { sql } from 'drizzle-orm';
+import { reserveInTx, reserveNightlyCall } from '@/lib/ai/reserve';
+import {
+  confirmEmailFromOAuth,
+  consumeEmailToken,
+  issueEmailToken,
+  readVerifiedAdmin,
+} from '@/lib/auth/email-ownership';
+import type { Tx } from '@/db/rls';
 
 const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const RUN = Boolean(ADMIN_URL);
@@ -290,6 +300,263 @@ describe.skipIf(!RUN)('Aurora RLS — DB-enforced tenant isolation', () => {
       tx`update emergency_card_share set revoked_at = now() where circle_id = ${ids.circleA}`,
     );
     expect(revokedAsOwner.count).toBe(1);
+  });
+
+  describe('AI usage limits', () => {
+    const consume = async (buckets: string[], limits: number[], userId: string | null = ids.userOwnerA) => {
+      const rows = await asUser(userId, (tx) =>
+        tx<{ full: number }[]>`select consume_ai_usage(${buckets}::text[], ${limits}::int[]) as full`,
+      );
+      return rows[0].full;
+    };
+    const count = async (bucket: string) => {
+      const [row] = await admin<{ count: number }[]>`select count from ai_usage_daily where bucket = ${bucket}`;
+      return row?.count ?? 0;
+    };
+
+    it('allows exactly the limit, then names the full bucket', async () => {
+      for (let i = 0; i < 5; i++) expect(await consume(['t1', 't1-app'], [5, 100])).toBe(0);
+      expect(await consume(['t1', 't1-app'], [5, 100])).toBe(1);
+      expect(await count('t1')).toBe(5);
+      expect(await count('t1-app')).toBe(5); // a refused call must not use up the app's allowance
+    });
+
+    it('does not charge the account when the app-wide bucket is full', async () => {
+      expect(await consume(['t2-a', 't2-app'], [5, 1])).toBe(0);
+      expect(await consume(['t2-b', 't2-app'], [5, 1])).toBe(2);
+      expect(await count('t2-b')).toBe(0);
+    });
+
+    it('refuses the very first call when a limit is 0', async () => {
+      expect(await consume(['t3'], [0])).toBe(1);
+      expect(await count('t3')).toBe(0);
+    });
+
+    it('never exceeds the limit under concurrent requests', async () => {
+      const url = new URL(ADMIN_URL!);
+      url.username = APP_ROLE;
+      url.password = APP_PASSWORD;
+      const pool = postgres(url.toString(), { prepare: false, max: 10, onnotice: () => {} });
+      try {
+        const results = await Promise.all(
+          Array.from({ length: 30 }, async () => {
+            const [r] = await pool<{ full: number }[]>`
+              select consume_ai_usage(array['t4','t4-app'], array[5,100]) as full`;
+            return r.full;
+          }),
+        );
+        expect(results.filter((r) => r === 0)).toHaveLength(5);
+        expect(await count('t4')).toBe(5);
+        expect(await count('t4-app')).toBe(5);
+      } finally {
+        await pool.end({ timeout: 5 });
+      }
+    });
+
+    it('starts again on a new UTC day', async () => {
+      await admin`insert into ai_usage_daily (usage_date, bucket, count)
+                  values ((now() at time zone 'utc')::date - 1, 't5', 5)`;
+      expect(await consume(['t5'], [5])).toBe(0);
+    });
+
+    it('rejects mismatched or empty input instead of allowing the call', async () => {
+      await expect(consume(['t6', 't6-app'], [5])).rejects.toThrow(/buckets and limits/);
+      await expect(consume([], [])).rejects.toThrow(/buckets and limits/);
+    });
+
+    it('hides the counters from the app role, so it cannot reset them', async () => {
+      await consume(['t7'], [5]);
+      const rows = await asUser(ids.userOwnerA, (tx) => tx`select * from ai_usage_daily`);
+      expect(rows).toHaveLength(0);
+      const reset = await asUser(ids.userOwnerA, (tx) => tx`update ai_usage_daily set count = 0`);
+      expect(reset.count).toBe(0);
+      const wiped = await asUser(ids.userOwnerA, (tx) => tx`delete from ai_usage_daily`);
+      expect(wiped.count).toBe(0);
+      expect(await count('t7')).toBe(1);
+    });
+
+    it('lets a user read only their own unlock, and never grant one', async () => {
+      await admin`insert into ai_usage_unlock (user_id, granted_by) values (${ids.userOwnerA}, 'staff')`;
+      const own = await asUser(ids.userOwnerA, (tx) => tx`select user_id from ai_usage_unlock`);
+      expect(own).toHaveLength(1);
+      const other = await asUser(ids.userOwnerB, (tx) => tx`select user_id from ai_usage_unlock`);
+      expect(other).toHaveLength(0);
+      await expect(
+        asUser(ids.userOwnerB, (tx) =>
+          tx`insert into ai_usage_unlock (user_id, granted_by) values (${ids.userOwnerB}, 'me')`,
+        ),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe('reserveInTx — who may make an AI call', () => {
+    const IP = '203.0.113.7';
+
+    beforeEach(async () => {
+      vi.stubEnv('AUTH_SECRET', 'test-only');
+      vi.stubEnv('AI_DAILY_LIMIT_PER_ACCOUNT', '5');
+      vi.stubEnv('AI_DAILY_LIMIT_APP', '50');
+      vi.stubEnv('AI_DAILY_LIMIT_NIGHTLY', '2');
+      vi.stubEnv('PLATFORM_ADMIN_EMAILS', '');
+      await admin`delete from ai_usage_daily`;
+      await admin`delete from ai_usage_unlock`;
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    async function newUser(email: string, verified = true): Promise<string> {
+      const id = randomUUID();
+      await admin`insert into "user" (id, email, email_verified) values (${id}, ${email}, ${verified ? new Date().toISOString() : null})`;
+      return id;
+    }
+    /** Run through Drizzle as the app role with RLS context, exactly like withUserContext(). */
+    const reserve = (userId: string, ip: string | null = IP) =>
+      drizzle(app).transaction(async (tx) => {
+        await tx.execute(sql`select set_config('app.current_user_id', ${userId}, true)`);
+        return reserveInTx(tx as unknown as Tx, userId, ip);
+      });
+    async function useUp(userId: string, ip: string | null = IP) {
+      for (let i = 0; i < 5; i++) expect(await reserve(userId, ip)).toBeNull();
+    }
+
+    it('allows 5 calls, then blocks the 6th with the limit and reset time', async () => {
+      const id = await newUser(`five-${randomUUID()}@example.org`);
+      await useUp(id);
+      const block = await reserve(id);
+      expect(block).toMatchObject({ reason: 'account_limit', limit: 5 });
+      expect(new Date(block!.resetsAt).getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('shares one allowance between aliases of the same mailbox', async () => {
+      const tag = randomUUID().replaceAll('-', '');
+      const first = await newUser(`${tag}@gmail.com`);
+      const alias = await newUser(`${tag.slice(0, 4)}.${tag.slice(4)}+2@gmail.com`);
+      await useUp(first);
+      expect(await reserve(alias)).toMatchObject({ reason: 'account_limit' });
+    });
+
+    it('does not reset when an account is deleted and registered again', async () => {
+      const email = `again-${randomUUID()}@example.org`;
+      const first = await newUser(email);
+      await useUp(first);
+      await admin`delete from "user" where id = ${first}`;
+      expect(await reserve(await newUser(email))).toMatchObject({ reason: 'account_limit' });
+    });
+
+    it('blocks an unconfirmed email without counting a call', async () => {
+      const id = await newUser(`new-${randomUUID()}@example.org`, false);
+      expect(await reserve(id)).toMatchObject({ reason: 'verify_email' });
+      expect(await admin`select * from ai_usage_daily`).toHaveLength(0);
+    });
+
+    it('gives a new demo guest on the same network no extra calls', async () => {
+      const one = await newUser(`guest-${randomUUID()}@guest.kintwadi.demo`, false);
+      const two = await newUser(`guest-${randomUUID()}@guest.kintwadi.demo`, false);
+      await useUp(one);
+      expect(await reserve(two)).toMatchObject({ reason: 'demo_limit' });
+      // …but a different visitor is unaffected, even on the very same demo account.
+      expect(await reserve(one, '198.51.100.2')).toBeNull();
+    });
+
+    it('lifts the account limit, but not the app limit, for an unlocked account', async () => {
+      vi.stubEnv('AI_DAILY_LIMIT_APP', '8');
+      const id = await newUser(`vip-${randomUUID()}@example.org`, false);
+      await admin`insert into ai_usage_unlock (user_id, granted_by) values (${id}, 'staff')`;
+      for (let i = 0; i < 8; i++) expect(await reserve(id)).toBeNull();
+      expect(await reserve(id)).toMatchObject({ reason: 'app_limit' });
+    });
+
+    it('ignores an unlock on a shared demo account', async () => {
+      const id = await newUser(`guest-${randomUUID()}@guest.kintwadi.demo`, false);
+      await admin`insert into ai_usage_unlock (user_id, granted_by) values (${id}, 'staff')`;
+      await useUp(id);
+      expect(await reserve(id)).toMatchObject({ reason: 'demo_limit' });
+    });
+
+    it('exempts platform staff only once their email is confirmed', async () => {
+      const email = `staff-${randomUUID()}@company.com`;
+      vi.stubEnv('PLATFORM_ADMIN_EMAILS', email);
+      const id = await newUser(email, false);
+      expect(await reserve(id)).toMatchObject({ reason: 'verify_email' });
+      await admin`update "user" set email_verified = now() where id = ${id}`;
+      for (let i = 0; i < 7; i++) expect(await reserve(id)).toBeNull();
+    });
+
+    it('rejects an unknown user instead of allowing the call', async () => {
+      await expect(reserve(randomUUID())).rejects.toThrow();
+    });
+
+    it('caps nightly digest calls separately', async () => {
+      const db = drizzle(admin);
+      expect(await reserveNightlyCall(db)).toBe(true);
+      expect(await reserveNightlyCall(db)).toBe(true);
+      expect(await reserveNightlyCall(db)).toBe(false);
+      expect(await reserve(await newUser(`day-${randomUUID()}@example.org`))).toBeNull();
+    });
+  });
+
+  describe('email ownership', () => {
+    // Identity tables have no RLS; the app role manages them directly, so test as that role.
+    const identityDb = () => drizzle(app) as unknown as Tx;
+    async function newUser(email: string) {
+      const id = randomUUID();
+      await admin`insert into "user" (id, email) values (${id}, ${email})`;
+      return { id, email };
+    }
+    const isVerified = async (id: string) => {
+      const [u] = await admin`select email_verified from "user" where id = ${id}`;
+      return u.email_verified !== null;
+    };
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('confirms with a valid link, once, and stores only a hash', async () => {
+      const u = await newUser(`v-${randomUUID()}@example.org`);
+      const token = await issueEmailToken(identityDb(), u);
+      expect(await admin`select 1 from verification_token where token = ${token}`).toHaveLength(0);
+      expect(await consumeEmailToken(identityDb(), u.id, token)).toBe(true);
+      expect(await isVerified(u.id)).toBe(true);
+      expect(await consumeEmailToken(identityDb(), u.id, token)).toBe(false);
+    });
+
+    it('rejects a link issued to another account', async () => {
+      const a = await newUser(`a-${randomUUID()}@example.org`);
+      const b = await newUser(`b-${randomUUID()}@example.org`);
+      const token = await issueEmailToken(identityDb(), a);
+      expect(await consumeEmailToken(identityDb(), b.id, token)).toBe(false);
+      expect(await isVerified(b.id)).toBe(false);
+    });
+
+    it('rejects expired links, replaced links, and links for a previous email', async () => {
+      const u = await newUser(`e-${randomUUID()}@example.org`);
+      const replaced = await issueEmailToken(identityDb(), u);
+      const expired = await issueEmailToken(identityDb(), u);
+      expect(await consumeEmailToken(identityDb(), u.id, replaced)).toBe(false);
+      await admin`update verification_token set expires = now() - interval '1 minute' where identifier like ${'%' + u.id + '%'}`;
+      expect(await consumeEmailToken(identityDb(), u.id, expired)).toBe(false);
+
+      const old = await issueEmailToken(identityDb(), u);
+      await admin`update "user" set email = ${`new-${u.email}`} where id = ${u.id}`;
+      expect(await consumeEmailToken(identityDb(), u.id, old)).toBe(false);
+      expect(await isVerified(u.id)).toBe(false);
+    });
+
+    it('accepts an OAuth email only when it matches the account (linking a different one proves nothing)', async () => {
+      const u = await newUser(`o-${randomUUID()}@example.org`);
+      await confirmEmailFromOAuth(identityDb(), u.id, 'attacker@example.net');
+      expect(await isVerified(u.id)).toBe(false);
+      await confirmEmailFromOAuth(identityDb(), u.id, u.email);
+      expect(await isVerified(u.id)).toBe(true);
+    });
+
+    it('grants platform admin only to an allowlisted account with a confirmed email', async () => {
+      const staff = await newUser(`boss-${randomUUID()}@company.com`);
+      const other = await newUser(`user-${randomUUID()}@company.com`);
+      vi.stubEnv('PLATFORM_ADMIN_EMAILS', staff.email);
+      expect(await readVerifiedAdmin(identityDb(), staff.id)).toBe(false); // someone registered it first
+      await admin`update "user" set email_verified = now() where id in (${staff.id}, ${other.id})`;
+      expect(await readVerifiedAdmin(identityDb(), staff.id)).toBe(true);
+      expect(await readVerifiedAdmin(identityDb(), other.id)).toBe(false);
+      expect(await readVerifiedAdmin(identityDb(), randomUUID())).toBe(false);
+    });
   });
 
   it('a read-only member cannot retrieve a restricted chunk even by similarity ordering', async () => {

@@ -3316,5 +3316,44 @@
         "body": "If you believe health information may have been handled improperly, contact <a>privacy@kintwadi.app</a> and we'll investigate."
       }
     }
+  },
+  "aiLimit": {
+    "account_limit": {
+      "title": "You’ve reached today’s AI limit",
+      "body": "Each account gets {limit} AI requests a day, shared between questions, digests and translations. Your requests reset on {time}."
+    },
+    "demo_limit": {
+      "title": "You’ve reached today’s demo limit",
+      "body": "The demo allows {limit} AI requests a day per network. They reset on {time}. The rest of the demo still works."
+    },
+    "app_limit": {
+      "title": "Kintwadi has reached today’s AI limit",
+      "body": "All AI requests available across the app have been used today. They reset on {time}. Everything else still works."
+    },
+    "verify_email": {
+      "title": "Confirm your email to use AI",
+      "body": "Before you use AI features, please confirm your email address. We’ll send you a link."
+    },
+    "contactUnlock": "To unlock more usage and have the limit removed, contact <email></email>.",
+    "contactQuestion": "Questions? Contact <email></email>.",
+    "emailCta": "Email to unlock",
+    "mailSubject": "Unlock my Kintwadi AI usage",
+    "close": "Close",
+    "sendLink": "Send confirmation link",
+    "sent": "Link sent. Check your inbox and spam folder, then open it in this browser.",
+    "tooMany": "You’ve asked for too many links today. Try again tomorrow or contact {email}.",
+    "failed": "We couldn’t send the link. Try again or contact {email}.",
+    "verify": {
+      "title": "Confirm your email",
+      "requestBody": "We need to confirm that this email address is yours. Sign in, then request a link.",
+      "confirmBody": "Select the button to confirm your email address.",
+      "confirm": "Confirm email",
+      "done": "Your email is confirmed.",
+      "invalid": "This link is invalid, has expired, or is for another account. You can request a new one.",
+      "signIn": "Sign in to the account you’re confirming, then try again.",
+      "signInCta": "Sign in",
+      "failed": "Something went wrong. Please try again.",
+      "continue": "Continue"
+    }
   }
 }

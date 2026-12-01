@@ -19,6 +19,7 @@ import { isPlatformAdminEmail } from '@/lib/admin/access';
 import { serverLog, maskEmail } from '@/lib/log';
 import { getAppOrigin } from '@/lib/url';
 import { safeInternalPath } from '@/lib/utils';
+import { isDeliverableEmail } from '@/lib/email-address';
 
 // On success, sign-in / sign-up include `redirectTo` so the client can navigate in a single hop.
 // Computing the destination here (server-side, from the verified credential) avoids a second
@@ -85,6 +86,13 @@ export async function signUpWithCredentials(formData: FormData): Promise<ActionR
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Please check your details.' };
   }
   const email = parsed.data.email.toLowerCase();
+
+  // Demo and reserved domains can't receive mail, and `.demo` accounts have their own AI rules.
+  // Only the seed and "Run demo" may create them.
+  if (!isDeliverableEmail(email)) {
+    serverLog('auth', 'signUp', 'failure', { email: maskEmail(email), reason: 'undeliverable_email' });
+    return { ok: false, error: 'Please use an email address that can receive mail.' };
+  }
 
   const [existing] = await db
     .select({ id: users.id })

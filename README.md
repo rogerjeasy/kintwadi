@@ -170,11 +170,21 @@ npm run dev                   # http://localhost:3000
 **Demo personas** (all password `Kintwadi123`, printed by the seed): `maria@kintwadi.demo` (coordinator) ·
 `paolo@kintwadi.demo` (remote family) · `grace@kintwadi.demo` (aide — reads the digest in Tagalog) ·
 `antonio@kintwadi.demo` (care recipient) · `rosa@kintwadi.demo` (read-only) · `chen@kintwadi.demo`
-(clinician — read-mostly clinical view) · `admin@kintwadi.demo` (platform admin → `/admin`).
+(clinician — read-mostly clinical view).
 Sign in with any of them from `/sign-in`. Set `NEXT_PUBLIC_DEMO_MODE=1` to also show the homepage
 **"Run demo"** button, which creates an anonymous guest account (RLS-scoped to only the demo circle, `family`
 role, wiped on re-seed) and lands a reviewer on the live dashboard with zero sign-up — see `src/lib/auth/demo.ts`
 for the fail-closed security model.
+
+**Platform admin:** there is no demo admin, and `.demo` addresses can never access `/admin`. Register
+your own account first, then add its email to `PLATFORM_ADMIN_EMAILS` and confirm it at
+`/verify-email` (or sign in with Google).
+
+**AI limits:** each account gets **5 AI requests a day**, shared between Ask, digests and new
+translations (demo visitors: 5 per network). There is also a daily limit for the whole app and
+another for nightly digests. Accounts must confirm their email first. The database enforces the
+limits (`drizzle/0052`), which reset at 00:00 UTC. A platform admin can remove an account's limit
+in `/admin/users`.
 
 Key environment variables (full list + guidance in [`.env.example`](./.env.example)):
 
@@ -186,11 +196,18 @@ Key environment variables (full list + guidance in [`.env.example`](./.env.examp
 | `AWS_REGION`, AWS credentials | Bedrock / S3 / SES / SNS |
 | `BEDROCK_MODEL_ID` | Claude inference-profile id (account/region-specific) |
 | `CRON_SECRET` | Shared secret for the digest cron (Vercel injects it as `Authorization: Bearer …`) |
-| `PLATFORM_ADMIN_EMAILS` | Allowlist for the cross-tenant `/admin` console |
+| `PLATFORM_ADMIN_EMAILS` | Allowlist for the cross-tenant `/admin` console (real, confirmed addresses only) |
+| `AI_DAILY_LIMIT_PER_ACCOUNT` / `_APP` / `_NIGHTLY` | Daily Bedrock limits (default 5 / 200 / 200; 0 = off) |
 
 ---
 
 ## Deploying to Vercel
+
+> **Production deployments apply database migrations before the app is built** (`vercel.json` →
+> `src/db/vercel-build.ts`), so `DATABASE_URL` and `MIGRATION_DATABASE_URL` must be set for
+> Production. If a migration fails, the current version stays live. Preview builds never change the
+> database. Migrations must also work with the version that's already live. The build log lists
+> email problems and the values `infra/terraform.tfvars` must contain.
 
 1. Import the repo into Vercel and set the env vars above in **Project → Settings → Environment Variables** (including `CRON_SECRET`).
 2. Aurora must be reachable from Vercel functions (publicly accessible instance or a tunnel/VPC connector).
